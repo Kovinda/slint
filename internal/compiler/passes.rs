@@ -63,6 +63,7 @@ mod remove_return;
 mod remove_unused_properties;
 mod repeater_component;
 pub mod resolving;
+mod tree_css;
 mod unique_declared_type_names;
 mod unique_id;
 mod validate_interfaces;
@@ -139,6 +140,16 @@ pub async fn run_passes(
     lower_component_container::lower_component_container(doc, type_loader, diag);
     collect_subcomponents::collect_subcomponents(doc);
 
+    let tree_css_contexts = type_loader
+        .compiler_config
+        .experimental_features
+        .contains(crate::ExperimentalFeature::TreeCss)
+        .then(|| {
+            let mut components = Vec::new();
+            doc.visit_all_used_components(|component| components.push(component.clone()));
+            tree_css::prepare(&components, &symbol_counters)
+        });
+    let mut styled_components = std::collections::HashSet::new();
     doc.visit_all_used_components(|component| {
         apply_default_properties_from_style::apply_default_properties_from_style(
             component,
@@ -155,6 +166,11 @@ pub async fn run_passes(
             edition,
             diag,
         );
+        if let Some(contexts) = &tree_css_contexts
+            && styled_components.insert(std::rc::Rc::as_ptr(component))
+        {
+            tree_css::apply(component, contexts, &symbol_counters);
+        }
         lower_text_input_interface::lower_text_input_interface(component);
         compile_paths::check_derived_paths(component, &doc.local_registry, diag);
         repeater_component::process_repeater_components(component);

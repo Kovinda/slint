@@ -141,6 +141,9 @@ macro_rules! for_each_builtin_function {
             StringIsFloat: pure fn string_is_float(&context, s: SharedString) -> bool { context.parse_number(&s).is_some() }
             /// the "42".is_empty
             StringIsEmpty: pure fn string_is_empty(s: SharedString) -> bool { s.is_empty() }
+            TreeCssColor: pure fn tree_css_color(&context, path: SharedString, fallback: Brush) -> Brush {
+                context.tree_css_color(path.as_str(), fallback)
+            }
             /// the "42".length
             StringCharacterCount: pure fn string_character_count(s: SharedString) -> i32 {
                 unicode_segmentation::UnicodeSegmentation::graphemes(s.as_str(), true).count() as i32

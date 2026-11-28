@@ -71,9 +71,8 @@ pub mod styled_text;
 mod testing;
 pub mod textlayout;
 pub mod timers;
-#[cfg(test)]
-mod tree_css;
 pub mod translations;
+mod tree_css;
 pub mod window;
 
 #[doc(inline)]

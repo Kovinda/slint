@@ -182,6 +182,14 @@ impl CompilerConfiguration {
         self
     }
 
+    /// Enable experimental stylesheet overrides based on authored element ancestry.
+    #[must_use]
+    pub fn with_tree_css(mut self) -> Self {
+        *self.overrides.project.experimental_features.get_or_insert_default() |=
+            i_slint_compiler::ExperimentalFeature::TreeCss.into();
+        self
+    }
+
     /// Selects how the resources such as images and font are processed.
     ///
     /// See [`EmbedResourcesKind`]

@@ -500,6 +500,16 @@ pub mod platform {
     }
 }
 
+/// Replace the experimental tree stylesheet for components on this thread.
+///
+/// Create a component first. Compile styleable components with the
+/// `tree-css` experimental feature. An empty sheet restores original bindings.
+pub fn set_tree_stylesheet(source: &str) -> Result<(), &'static str> {
+    i_slint_core::SlintContext::current()
+        .ok_or("create a Slint component before setting its stylesheet")?
+        .set_tree_stylesheet(source)
+}
+
 #[i_slint_core_macros::slint_doc]
 /// This module contains some of the enums and structs from the Slint language.
 ///

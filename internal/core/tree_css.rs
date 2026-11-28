@@ -3,7 +3,8 @@
 
 //! Selectors over logical elements, independent of the renderer's item tree.
 
-use alloc::vec::Vec;
+use crate::{Brush, Color};
+use alloc::{boxed::Box, vec::Vec};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Relation {
@@ -11,12 +12,12 @@ enum Relation {
     Ancestor,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Atom<'a> {
-    Type(&'a str),
-    Id(&'a str),
-    Class(&'a str),
-    State(&'a str),
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Atom {
+    Type(Box<str>),
+    Id(Box<str>),
+    Class(Box<str>),
+    State(Box<str>),
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -31,14 +32,14 @@ pub(crate) struct Element<'a> {
 pub(crate) struct InvalidSelector;
 
 #[derive(Debug)]
-pub(crate) struct Selector<'a> {
-    parts: Vec<Vec<Atom<'a>>>,
+pub(crate) struct Selector {
+    parts: Vec<Vec<Atom>>,
     relations: Vec<Relation>,
     specificity: (usize, usize, usize),
 }
 
-impl<'a> Selector<'a> {
-    pub fn parse(mut input: &'a str) -> Result<Self, InvalidSelector> {
+impl Selector {
+    pub fn parse(mut input: &str) -> Result<Self, InvalidSelector> {
         let mut result = Self { parts: Vec::new(), relations: Vec::new(), specificity: (0, 0, 0) };
         input = input.trim();
         loop {
@@ -73,20 +74,20 @@ impl<'a> Selector<'a> {
                 let atom = match prefix {
                     "#" => {
                         result.specificity.0 += 1;
-                        Atom::Id(name)
+                        Atom::Id(name.into())
                     }
                     "." => {
                         result.specificity.1 += 1;
-                        Atom::Class(name)
+                        Atom::Class(name.into())
                     }
                     ":" if matches!(name, "hover" | "pressed" | "disabled" | "focus") => {
                         result.specificity.1 += 1;
-                        Atom::State(name)
+                        Atom::State(name.into())
                     }
                     ":" => return Err(InvalidSelector),
                     _ => {
                         result.specificity.2 += 1;
-                        Atom::Type(name)
+                        Atom::Type(name.into())
                     }
                 };
                 atoms.push(atom);
@@ -120,10 +121,10 @@ impl<'a> Selector<'a> {
         for part in (0..self.parts.len()).rev() {
             for (position, element) in positions.iter_mut().zip(path) {
                 *position &= self.parts[part].iter().all(|atom| match atom {
-                    Atom::Type(name) => element.type_name == *name,
-                    Atom::Id(name) => element.id == *name,
-                    Atom::Class(name) => element.classes.contains(name),
-                    Atom::State(name) => element.states.contains(name),
+                    Atom::Type(name) => element.type_name == name.as_ref(),
+                    Atom::Id(name) => element.id == name.as_ref(),
+                    Atom::Class(name) => element.classes.contains(&name.as_ref()),
+                    Atom::State(name) => element.states.contains(&name.as_ref()),
                 });
             }
             if part == 0 {
@@ -143,6 +144,73 @@ impl<'a> Selector<'a> {
             positions[target] = false;
         }
         false
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Stylesheet(Vec<(Selector, Color)>);
+
+impl Stylesheet {
+    pub(crate) fn parse(mut source: &str) -> Result<Self, &'static str> {
+        let mut rules = Vec::new();
+        while !source.trim().is_empty() {
+            let (selectors, rest) = source.split_once('{').ok_or("missing '{'")?;
+            let (body, tail) = rest.split_once('}').ok_or("missing '}'")?;
+            source = tail;
+            let mut color = None;
+            for declaration in body.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+                let (property, value) = declaration.split_once(':').ok_or("missing ':'")?;
+                if property.trim() != "color" {
+                    return Err("only the 'color' property is supported");
+                }
+                let value = value.trim();
+                let hex = value.strip_prefix('#').ok_or("expected a hex color")?;
+                let value = u32::from_str_radix(hex, 16).map_err(|_| "invalid hex color")?;
+                color = Some(match hex.len() {
+                    6 => Color::from_rgb_u8((value >> 16) as u8, (value >> 8) as u8, value as u8),
+                    8 => Color::from_argb_u8(
+                        value as u8,
+                        (value >> 24) as u8,
+                        (value >> 16) as u8,
+                        (value >> 8) as u8,
+                    ),
+                    _ => return Err("expected #RRGGBB or #RRGGBBAA"),
+                });
+            }
+            let color = color.ok_or("expected a color declaration")?;
+            for selector in selectors.split(',') {
+                rules.push((Selector::parse(selector).map_err(|_| "unsupported selector")?, color));
+            }
+        }
+        Ok(Self(rules))
+    }
+
+    pub(crate) fn color(&self, encoded: &str, fallback: Brush) -> Brush {
+        if self.0.is_empty() {
+            return fallback;
+        }
+        let path: Vec<_> = encoded
+            .split('/')
+            .filter(|node| !node.is_empty())
+            .filter_map(|node| {
+                let mut fields = node.split('|');
+                Some((
+                    fields.next()?,
+                    fields.next()?,
+                    fields.next()?.split_ascii_whitespace().collect::<Vec<_>>(),
+                    fields.next()?.split_ascii_whitespace().collect::<Vec<_>>(),
+                ))
+            })
+            .collect();
+        let path: Vec<_> = path
+            .iter()
+            .map(|(type_name, id, classes, states)| Element { type_name, id, classes, states })
+            .collect();
+        self.0
+            .iter()
+            .filter(|(selector, _)| selector.matches(&path))
+            .max_by_key(|(selector, _)| selector.specificity())
+            .map_or(fallback, |(_, color)| (*color).into())
     }
 }
 
@@ -184,5 +252,20 @@ mod tests {
         for source in ["", ">", "Text >", "Text > > Text", ".x,", "#", ":not(.row)", "*Text"] {
             assert_eq!(Selector::parse(source).unwrap_err(), InvalidSelector, "{source}");
         }
+    }
+
+    #[test]
+    fn color_cascade_uses_specificity_then_source_order() {
+        let sheet = Stylesheet::parse(
+            "Text, .icon { color: #0000ff } #name { color: #ff0000 }
+             #name { color: #12aabb80 } Text.label { color: #ffffff }",
+        )
+        .unwrap();
+        let fallback = Brush::SolidColor(Color::from_rgb_u8(1, 2, 3));
+        assert_eq!(
+            sheet.color("Window|||/Text|name|label|/", fallback.clone()),
+            Color::from_argb_u8(0x80, 0x12, 0xaa, 0xbb).into()
+        );
+        assert_eq!(sheet.color("Window|||/Rectangle|||/", fallback.clone()), fallback);
     }
 }

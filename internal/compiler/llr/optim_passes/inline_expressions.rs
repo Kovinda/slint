@@ -107,6 +107,7 @@ fn builtin_function_cost(function: &BuiltinFunction) -> isize {
         BuiltinFunction::DecimalSeparator => PROPERTY_ACCESS_COST,
         BuiltinFunction::DefaultWindowTitle => PROPERTY_ACCESS_COST,
         BuiltinFunction::Debug => isize::MAX,
+        BuiltinFunction::TreeCssColor => isize::MAX,
         BuiltinFunction::Mod => 10,
         BuiltinFunction::Round => 10,
         BuiltinFunction::Ceil => 10,

@@ -46,6 +46,8 @@ pub enum ExperimentalFeature {
     /// The internal builtin types, such as the `SlintInternal` namespace,
     /// to preview the sources of the builtin styles
     InternalTypes,
+    /// Tree-aware stylesheet overrides for authored elements.
+    TreeCss,
 }
 
 /// A set of [`ExperimentalFeature`]s.

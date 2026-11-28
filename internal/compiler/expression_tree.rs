@@ -53,6 +53,7 @@ fn builtin_function_is_const(
         BuiltinFunction::ParseDate => false,
         BuiltinFunction::DecimalSeparator => false,
         BuiltinFunction::DefaultWindowTitle => false,
+        BuiltinFunction::TreeCssColor => false,
         // Even if it is not pure, we optimize it away anyway
         BuiltinFunction::Debug => true,
         BuiltinFunction::Mod
