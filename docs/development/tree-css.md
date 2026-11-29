@@ -25,8 +25,10 @@ Use the optional `css-state` string binding to supply custom states.
 The recognized states are `hover`, `pressed`, `disabled`, and `focus`.
 The compiler generates ancestry from actual placement; no selector paths are authored in Slint files.
 
-Style colors, gradients, font properties, borders, and explicitly bound
-geometry and layout properties.
+Style colors, gradients, font properties, and borders.
+Declare `property <bool> css-layout: true;` on an element to opt its
+explicitly bound size, padding, and spacing into stylesheet overrides.
+Do not opt in on controls that depend on compile-time size constraints.
 Supply host palette names when compiling a sheet with `Stylesheet::parse_with_variables`.
 The stylesheet overrides declarative bindings without replacing them.
 Two-way bindings aren't overridden.

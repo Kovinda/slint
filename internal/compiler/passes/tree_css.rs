@@ -192,6 +192,12 @@ fn visit(
 }
 
 fn apply_properties(element: &ElementRc, path: &SmolStr) {
+    // Geometry bindings participate in literal-size analysis during lowering.
+    // A control must opt in before making an authored size CSS-dependent.
+    let allow_layout =
+        element.borrow().binding_cell_including_synthetic("css-layout").is_some_and(|binding| {
+            matches!(binding.borrow().expression, Expression::BoolLiteral(true))
+        });
     for key in [
         "color",
         "background",
@@ -207,6 +213,9 @@ fn apply_properties(element: &ElementRc, path: &SmolStr) {
         "width",
         "height",
     ] {
+        if !allow_layout && matches!(key, "width" | "height" | "padding" | "spacing") {
+            continue;
+        }
         let (ty, needs_default) = {
             let elem = element.borrow();
             let ty = elem.lookup_property(key, PropertyLookupMode::InternalName).property_type;

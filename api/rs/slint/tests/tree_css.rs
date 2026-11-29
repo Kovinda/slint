@@ -22,6 +22,7 @@ slint::slint! {
         out property <string> caption-family: raw.font-family;
         out property <string> authored-context: logical-caption.css-context;
         row := Rectangle {
+            property <bool> css-layout: true;
             property <string> css-class: "device";
             property <string> css-state: root.active ? "hover" : "";
             width: 80px;
