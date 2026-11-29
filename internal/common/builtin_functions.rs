@@ -142,10 +142,7 @@ macro_rules! for_each_builtin_function {
             /// the "42".is_empty
             StringIsEmpty: pure fn string_is_empty(s: SharedString) -> bool { s.is_empty() }
             TreeCssPaint: pure fn tree_css_paint(&context, path: SharedString, key: SharedString, fallback: Brush) -> Brush {
-                context.tree_css_value(path.as_str(), key.as_str(), |value| match value {
-                    Some(crate::tree_css::Value::Paint(paint)) => paint.clone(),
-                    _ => fallback,
-                })
+                context.tree_css_paint(path.as_str(), key.as_str(), fallback)
             }
             TreeCssLength: pure fn tree_css_length(&context, path: SharedString, key: SharedString, fallback: Coord) -> Coord {
                 context.tree_css_value(path.as_str(), key.as_str(), |value| match value {

@@ -7,6 +7,11 @@ use crate::graphics::{GradientStop, LinearGradientBrush};
 use crate::{Brush, Color};
 use alloc::{boxed::Box, vec::Vec};
 
+/// Application policy for the final cascaded paint, including fallback bindings.
+///
+/// The callback must not mutate the stylesheet or evaluate the same paint binding recursively.
+pub type PaintFilter = dyn Fn(&str, &str, &Brush) -> Brush;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Relation {
     Parent,

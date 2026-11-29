@@ -180,6 +180,7 @@ pub(crate) struct SlintContextInner {
     /// `Weak` to the list they registered in without knowing which context owns it.
     pub(crate) timers: crate::timers::TimerListRc,
     tree_stylesheet: RefCell<Rc<crate::tree_css::Stylesheet>>,
+    tree_paint_filter: RefCell<Option<Rc<crate::tree_css::PaintFilter>>>,
     #[pin]
     tree_stylesheet_revision: Property<u32>,
 }
@@ -261,6 +262,7 @@ impl SlintContext {
             swash_scale_context: core::cell::RefCell::new(swash::scale::ScaleContext::new()),
             timers,
             tree_stylesheet: Default::default(),
+            tree_paint_filter: Default::default(),
             tree_stylesheet_revision: Property::new_named(0, "SlintContext::tree_stylesheet"),
         }));
         // The list's deadlines are measured on this context's clock from now on. Done after
@@ -304,6 +306,27 @@ impl SlintContext {
     ) -> T {
         self.0.as_ref().project_ref().tree_stylesheet_revision.get();
         convert(self.0.tree_stylesheet.borrow().get(path, key))
+    }
+
+    /// Set an application paint policy applied after the stylesheet cascade.
+    pub fn set_tree_paint_filter(&self, filter: Option<Rc<crate::tree_css::PaintFilter>>) {
+        *self.0.tree_paint_filter.borrow_mut() = filter;
+        let revision = self.0.tree_stylesheet_revision.get_internal();
+        self.0.tree_stylesheet_revision.set(revision.wrapping_add(1));
+    }
+
+    pub(crate) fn tree_css_paint(
+        &self,
+        path: &str,
+        key: &str,
+        fallback: crate::Brush,
+    ) -> crate::Brush {
+        let paint = self.tree_css_value(path, key, |value| match value {
+            Some(crate::tree_css::Value::Paint(paint)) => paint.clone(),
+            _ => fallback,
+        });
+        let filter = self.0.tree_paint_filter.borrow().clone();
+        filter.map_or_else(|| paint.clone(), |filter| filter(path, key, &paint))
     }
 
     /// Return a reference to the platform abstraction
@@ -683,6 +706,26 @@ mod platform_sharing_tests {
     use core::time::Duration;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn paint_filter_runs_after_cascade_and_on_fallback() {
+        let (_, ctx, other) = siblings();
+        let red: crate::Brush = Color::from_rgb_u8(255, 0, 0).into();
+        let blue: crate::Brush = Color::from_rgb_u8(0, 0, 255).into();
+        ctx.set_tree_stylesheet(".label {color:#ff0000}").unwrap();
+        let expected = red.clone();
+        let filtered = blue.clone();
+        ctx.set_tree_paint_filter(Some(Rc::new(move |_, key, paint| {
+            assert_eq!(key, "color");
+            assert_eq!(*paint, expected);
+            filtered.clone()
+        })));
+        assert_eq!(ctx.tree_css_paint("Text||label|/", "color", blue.clone()), blue);
+        assert_eq!(ctx.tree_css_paint("Text||other|/", "color", red.clone()), blue);
+        assert_eq!(other.tree_css_paint("Text||other|/", "color", red.clone()), red);
+        ctx.set_tree_paint_filter(None);
+        assert_eq!(ctx.tree_css_paint("Text||label|/", "color", blue), red);
+    }
 
     #[derive(Default)]
     struct Probe {

@@ -512,7 +512,19 @@ pub fn set_tree_stylesheet(source: &str) -> Result<(), &'static str> {
 
 /// Experimental stylesheet API for host controls with app-defined properties.
 pub mod tree_css {
-    pub use i_slint_core::tree_css::{Stylesheet, Value};
+    pub use i_slint_core::tree_css::{PaintFilter, Stylesheet, Value};
+
+    /// Set a post-cascade paint policy and invalidate existing paint bindings.
+    ///
+    /// Pass `None` to restore unfiltered stylesheet paints.
+    pub fn set_paint_filter(
+        filter: Option<alloc::rc::Rc<PaintFilter>>,
+    ) -> Result<(), &'static str> {
+        i_slint_core::SlintContext::current()
+            .ok_or("create a Slint component before setting its paint filter")?
+            .set_tree_paint_filter(filter);
+        Ok(())
+    }
 
     /// Install the compiled stylesheet for the current Slint context.
     pub fn install(sheet: alloc::rc::Rc<Stylesheet>) -> Result<(), &'static str> {
