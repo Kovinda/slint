@@ -179,7 +179,7 @@ pub(crate) struct SlintContextInner {
     /// The timers registered on this context. Shared, so that `Timer` handles can hold a
     /// `Weak` to the list they registered in without knowing which context owns it.
     pub(crate) timers: crate::timers::TimerListRc,
-    tree_stylesheet: RefCell<crate::tree_css::Stylesheet>,
+    tree_stylesheet: RefCell<Rc<crate::tree_css::Stylesheet>>,
     #[pin]
     tree_stylesheet_revision: Property<u32>,
 }
@@ -282,15 +282,28 @@ impl SlintContext {
     /// Pass an empty string to restore the original bindings.
     /// An invalid stylesheet leaves the previous stylesheet in effect.
     pub fn set_tree_stylesheet(&self, source: &str) -> Result<(), &'static str> {
-        *self.0.tree_stylesheet.borrow_mut() = crate::tree_css::Stylesheet::parse(source)?;
-        let revision = self.0.tree_stylesheet_revision.get_internal();
-        self.0.tree_stylesheet_revision.set(revision.wrapping_add(1));
+        self.set_compiled_tree_stylesheet(Rc::new(crate::tree_css::Stylesheet::parse(source)?));
         Ok(())
     }
 
-    pub(crate) fn tree_css_color(&self, path: &str, fallback: crate::Brush) -> crate::Brush {
+    /// Install a stylesheet compiled with the application's palette variables.
+    pub fn set_compiled_tree_stylesheet(&self, sheet: Rc<crate::tree_css::Stylesheet>) {
+        if Rc::ptr_eq(&self.0.tree_stylesheet.borrow(), &sheet) {
+            return;
+        }
+        *self.0.tree_stylesheet.borrow_mut() = sheet;
+        let revision = self.0.tree_stylesheet_revision.get_internal();
+        self.0.tree_stylesheet_revision.set(revision.wrapping_add(1));
+    }
+
+    pub(crate) fn tree_css_value<T>(
+        &self,
+        path: &str,
+        key: &str,
+        convert: impl FnOnce(Option<&crate::tree_css::Value>) -> T,
+    ) -> T {
         self.0.as_ref().project_ref().tree_stylesheet_revision.get();
-        self.0.tree_stylesheet.borrow().color(path, fallback)
+        convert(self.0.tree_stylesheet.borrow().get(path, key))
     }
 
     /// Return a reference to the platform abstraction

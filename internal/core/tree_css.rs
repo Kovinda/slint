@@ -3,6 +3,7 @@
 
 //! Selectors over logical elements, independent of the renderer's item tree.
 
+use crate::graphics::{GradientStop, LinearGradientBrush};
 use crate::{Brush, Color};
 use alloc::{boxed::Box, vec::Vec};
 
@@ -147,47 +148,254 @@ impl Selector {
     }
 }
 
+#[derive(Clone, Debug)]
+pub enum Value {
+    Paint(Brush),
+    Length(f32),
+    Integer(i32),
+    Text(crate::SharedString),
+}
+
 #[derive(Default)]
-pub(crate) struct Stylesheet(Vec<(Selector, Color)>);
+pub struct Stylesheet(Vec<(Selector, Vec<(&'static str, Value)>)>);
+
+fn color(source: &str, variable: &impl Fn(&str) -> Option<Color>) -> Result<Color, &'static str> {
+    if let Some(name) = source.strip_prefix('@') {
+        return variable(name.trim()).ok_or("unknown color variable");
+    }
+    if let Some(name) = source.strip_prefix("var(--").and_then(|s| s.strip_suffix(')')) {
+        return variable(name.trim()).ok_or("unknown color variable");
+    }
+    if source == "transparent" {
+        return Ok(Color::default());
+    }
+    let hex = source.strip_prefix('#').ok_or("expected a hex color")?;
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("invalid hex color");
+    }
+    let v = u32::from_str_radix(hex, 16).map_err(|_| "invalid hex color")?;
+    match hex.len() {
+        6 => Ok(Color::from_rgb_u8((v >> 16) as u8, (v >> 8) as u8, v as u8)),
+        8 => Ok(Color::from_argb_u8(v as u8, (v >> 24) as u8, (v >> 16) as u8, (v >> 8) as u8)),
+        _ => Err("expected #RRGGBB or #RRGGBBAA"),
+    }
+}
+
+fn background(
+    source: &str,
+    variable: &impl Fn(&str) -> Option<Color>,
+) -> Result<Brush, &'static str> {
+    let Some(body) = source.strip_prefix("linear-gradient(").and_then(|s| s.strip_suffix(')'))
+    else {
+        return color(source, variable).map(Brush::from);
+    };
+    let mut args = body.split(',').map(str::trim).peekable();
+    let direction = args.peek().ok_or("empty gradient")?;
+    let angle = match *direction {
+        "to top" => Some(0.),
+        "to right" => Some(90.),
+        "to bottom" => Some(180.),
+        "to left" => Some(270.),
+        direction => direction
+            .strip_suffix("deg")
+            .map(|angle| angle.trim().parse::<f32>().map_err(|_| "invalid gradient angle"))
+            .transpose()?,
+    };
+    if angle.is_some() {
+        args.next();
+    }
+    let angle = angle.unwrap_or(180.);
+    if !angle.is_finite() {
+        return Err("invalid gradient angle");
+    }
+    let mut stops = Vec::new();
+    for arg in args {
+        let (ink, at) = if let Some(percent) = arg.strip_suffix('%') {
+            let (ink, position) =
+                percent.rsplit_once(char::is_whitespace).ok_or("invalid gradient stop")?;
+            let position = position.parse::<f32>().map_err(|_| "invalid gradient stop")?;
+            if !(0. ..=100.).contains(&position) {
+                return Err("gradient stops must be between 0% and 100%");
+            }
+            (ink.trim_end(), Some(position / 100.))
+        } else {
+            (arg, None)
+        };
+        stops.push((color(ink, variable)?, at));
+    }
+    if stops.len() < 2 {
+        return Err("expected at least two gradient stops");
+    }
+    stops[0].1.get_or_insert(0.);
+    let last = stops.len() - 1;
+    stops[last].1.get_or_insert(1.);
+    let mut left = 0;
+    let mut start: f32 = stops[0].1.unwrap_or_default();
+    for right in 1..=last {
+        let Some(end) = stops[right].1 else { continue };
+        let end = end.max(start);
+        let span = (right - left) as f32;
+        for (offset, (_, at)) in stops[left + 1..=right].iter_mut().enumerate() {
+            *at = Some(start + (end - start) * (offset + 1) as f32 / span);
+        }
+        start = end;
+        left = right;
+    }
+    Ok(Brush::LinearGradient(LinearGradientBrush::new(
+        angle,
+        stops
+            .into_iter()
+            .map(|(color, pos)| GradientStop { color, position: pos.unwrap_or_default() }),
+    )))
+}
+
+fn declaration(
+    property: &str,
+    source: &str,
+    variable: &impl Fn(&str) -> Option<Color>,
+) -> Result<(&'static str, Value), &'static str> {
+    let length = || {
+        let value = source
+            .strip_suffix("px")
+            .unwrap_or(source)
+            .trim()
+            .parse::<f32>()
+            .map_err(|_| "expected a logical pixel length")?;
+        if !value.is_finite()
+            || value.abs() > 512.
+            || (value < 0. && property != "letter-spacing")
+            || (value == 0. && property == "font-size")
+        {
+            return Err("length outside the supported range");
+        }
+        Ok(Value::Length(value))
+    };
+    Ok(match property {
+        "color" => ("color", Value::Paint(color(source, variable)?.into())),
+        "background" => ("background", Value::Paint(background(source, variable)?)),
+        "background-color" => ("background", Value::Paint(color(source, variable)?.into())),
+        "border-color" => ("border-color", Value::Paint(color(source, variable)?.into())),
+        "slider-size" => {
+            let size = source.to_ascii_lowercase();
+            if !matches!(size.as_str(), "compact" | "xs" | "s" | "m" | "l" | "xl") {
+                return Err("unknown slider preset");
+            }
+            ("slider-size", Value::Text(size.as_str().into()))
+        }
+        "font-family" => {
+            let text = source
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .or_else(|| source.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
+                .unwrap_or(source);
+            if text.is_empty() || text.contains(['\'', '"']) {
+                return Err("expected a font family");
+            }
+            ("font-family", Value::Text(text.into()))
+        }
+        "font-weight" => {
+            let weight = source.parse::<i32>().map_err(|_| "expected a numeric font weight")?;
+            if !(100..=900).contains(&weight) {
+                return Err("font weight must be between 100 and 900");
+            }
+            ("font-weight", Value::Integer(weight))
+        }
+        "font-size" => ("font-size", length()?),
+        "letter-spacing" => ("letter-spacing", length()?),
+        "border-width" => ("border-width", length()?),
+        "border-radius" => ("border-radius", length()?),
+        "padding" => ("padding", length()?),
+        "gap" | "spacing" => ("spacing", length()?),
+        "width" => ("width", length()?),
+        "height" => ("height", length()?),
+        _ => return Err("unsupported stylesheet property"),
+    })
+}
 
 impl Stylesheet {
-    pub(crate) fn parse(mut source: &str) -> Result<Self, &'static str> {
+    pub fn parse(source: &str) -> Result<Self, &'static str> {
+        Self::parse_with_variables(source, |_| None)
+    }
+
+    pub fn parse_with_variables(
+        mut source: &str,
+        variable: impl Fn(&str) -> Option<Color>,
+    ) -> Result<Self, &'static str> {
         let mut rules = Vec::new();
+        let mut stripped = alloc::string::String::new();
+        if source.contains("/*") {
+            while let Some((before, comment)) = source.split_once("/*") {
+                let (_, rest) = comment.split_once("*/").ok_or("unterminated comment")?;
+                stripped.push_str(before);
+                stripped.push(' ');
+                source = rest;
+            }
+            stripped.push_str(source);
+        }
+        let mut source = if stripped.is_empty() { source } else { &stripped };
         while !source.trim().is_empty() {
             let (selectors, rest) = source.split_once('{').ok_or("missing '{'")?;
             let (body, tail) = rest.split_once('}').ok_or("missing '}'")?;
             source = tail;
-            let mut color = None;
-            for declaration in body.split(';').map(str::trim).filter(|s| !s.is_empty()) {
-                let (property, value) = declaration.split_once(':').ok_or("missing ':'")?;
-                if property.trim() != "color" {
-                    return Err("only the 'color' property is supported");
-                }
-                let value = value.trim();
-                let hex = value.strip_prefix('#').ok_or("expected a hex color")?;
-                let value = u32::from_str_radix(hex, 16).map_err(|_| "invalid hex color")?;
-                color = Some(match hex.len() {
-                    6 => Color::from_rgb_u8((value >> 16) as u8, (value >> 8) as u8, value as u8),
-                    8 => Color::from_argb_u8(
-                        value as u8,
-                        (value >> 24) as u8,
-                        (value >> 16) as u8,
-                        (value >> 8) as u8,
-                    ),
-                    _ => return Err("expected #RRGGBB or #RRGGBBAA"),
-                });
-            }
-            let color = color.ok_or("expected a color declaration")?;
             for selector in selectors.split(',') {
-                rules.push((Selector::parse(selector).map_err(|_| "unsupported selector")?, color));
+                let selector = Selector::parse(selector).map_err(|_| "unsupported selector")?;
+                let values = body
+                    .split(';')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|entry| {
+                        let (key, value) = entry.split_once(':').ok_or("missing ':'")?;
+                        declaration(key.trim(), value.trim(), &variable)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                rules.push((selector, values));
             }
         }
         Ok(Self(rules))
     }
 
-    pub(crate) fn color(&self, encoded: &str, fallback: Brush) -> Brush {
+    pub fn get(&self, encoded: &str, key: &str) -> Option<&Value> {
+        self.matching(encoded, |path| {
+            self.0
+                .iter()
+                .filter_map(|(selector, values)| {
+                    let (_, value) = values.iter().rev().find(|(property, _)| *property == key)?;
+                    selector.matches(path).then(|| (selector.specificity(), value))
+                })
+                .max_by_key(|(specificity, _)| *specificity)
+                .map(|(_, value)| value)
+        })
+    }
+
+    /// Resolve all declarations for a host control using the same cascade as Slint bindings.
+    pub fn resolve(&self, encoded: &str) -> Vec<(&'static str, &Value)> {
+        self.resolve_with(encoded, "")
+    }
+
+    /// Resolve an authored path and a compatibility alias in one cascade.
+    pub fn resolve_with(&self, encoded: &str, alias: &str) -> Vec<(&'static str, &Value)> {
+        self.matching(encoded, |path| {
+            self.matching(alias, |alias_path| {
+                let mut winners = alloc::collections::BTreeMap::new();
+                for (selector, values) in &self.0 {
+                    if selector.matches(path) || selector.matches(alias_path) {
+                        let specificity = selector.specificity();
+                        for (key, value) in values {
+                            let entry = winners.entry(*key).or_insert((specificity, value));
+                            if specificity >= entry.0 {
+                                *entry = (specificity, value);
+                            }
+                        }
+                    }
+                }
+                winners.into_iter().map(|(key, (_, value))| (key, value)).collect()
+            })
+        })
+    }
+
+    fn matching<R: Default>(&self, encoded: &str, f: impl FnOnce(&[Element<'_>]) -> R) -> R {
         if self.0.is_empty() {
-            return fallback;
+            return R::default();
         }
         let path: Vec<_> = encoded
             .split('/')
@@ -206,11 +414,7 @@ impl Stylesheet {
             .iter()
             .map(|(type_name, id, classes, states)| Element { type_name, id, classes, states })
             .collect();
-        self.0
-            .iter()
-            .filter(|(selector, _)| selector.matches(&path))
-            .max_by_key(|(selector, _)| selector.specificity())
-            .map_or(fallback, |(_, color)| (*color).into())
+        f(&path)
     }
 }
 
@@ -261,11 +465,10 @@ mod tests {
              #name { color: #12aabb80 } Text.label { color: #ffffff }",
         )
         .unwrap();
-        let fallback = Brush::SolidColor(Color::from_rgb_u8(1, 2, 3));
-        assert_eq!(
-            sheet.color("Window|||/Text|name|label|/", fallback.clone()),
-            Color::from_argb_u8(0x80, 0x12, 0xaa, 0xbb).into()
-        );
-        assert_eq!(sheet.color("Window|||/Rectangle|||/", fallback.clone()), fallback);
+        let Some(Value::Paint(paint)) = sheet.get("Window|||/Text|name|label|/", "color") else {
+            panic!("expected a paint declaration");
+        };
+        assert_eq!(*paint, Color::from_argb_u8(0x80, 0x12, 0xaa, 0xbb).into());
+        assert!(sheet.get("Window|||/Rectangle|||/", "color").is_none());
     }
 }

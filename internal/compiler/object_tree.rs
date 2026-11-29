@@ -1897,6 +1897,27 @@ impl Element {
         let (property_bindings, two_way_bindings) =
             Self::declare_properties(&mut r, node, diag, tr);
 
+        if tr.experimental_features.contains(ExperimentalFeature::TreeCss)
+            && !matches!(r.base_type, ElementType::Global | ElementType::Interface(_))
+        {
+            for binding in node.Binding() {
+                let Some(token) = binding.child_token(SyntaxKind::Identifier) else { continue };
+                let name = token.text();
+                if matches!(name, "css-class" | "css-state")
+                    && !r.lookup_property(name, PropertyLookupMode::ComponentLocal).is_valid()
+                {
+                    r.property_declarations.insert(
+                        name.into(),
+                        PropertyDeclaration {
+                            property_type: Type::String,
+                            visibility: PropertyVisibility::Input,
+                            ..Default::default()
+                        },
+                    );
+                }
+            }
+        }
+
         let (implemented_interfaces, child_implements) =
             if matches!(r.base_type, ElementType::Global | ElementType::Interface(_)) {
                 // Already rejected in `resolve_base_type`, with a more specific diagnostic.

@@ -15,12 +15,28 @@ slint::slint! {
         in property <bool> active;
         out property <brush> in-row: inner.effective;
         out property <brush> in-footer: footer.effective;
+        out property <brush> row-paint: row.background;
+        out property <length> row-width: row.width;
+        out property <length> caption-size: raw.font-size;
+        out property <int> caption-weight: raw.font-weight;
+        out property <string> caption-family: raw.font-family;
+        out property <string> authored-context: logical-caption.css-context;
         row := Rectangle {
             property <string> css-class: "device";
             property <string> css-state: root.active ? "hover" : "";
+            width: 80px;
             inner := Label { ink: root.ink; }
         }
         footer := Label { ink: root.ink; }
+        raw := Text {
+            font-size: 16px;
+            font-weight: 400;
+            font-family: "Segoe UI";
+        }
+        logical-caption := Rectangle {
+            property <string> css-context;
+            property <string> css-class: "logical-caption";
+        }
     }
 
     component DeviceLabel inherits Rectangle {
@@ -40,13 +56,12 @@ slint::slint! {
 
         for index in 2 : Rectangle {
             property <string> css-class: "device";
-            property <string> css-state: hit.has-hover ? "hover" : "";
             x: 0px;
             y: index * 32px;
             width: parent.width;
             height: 32px;
             DeviceLabel {}
-            hit := TouchArea {}
+            TouchArea {}
         }
 
         footer := DeviceLabel {
@@ -84,6 +99,28 @@ fn hot_reload_respects_actual_ancestry_and_restores_the_live_binding() {
     slint::set_tree_stylesheet("").unwrap();
     assert_eq!(fixture.get_in_row(), updated);
     assert_eq!(fixture.get_in_footer(), updated);
+    assert!(
+        fixture
+            .get_authored_context()
+            .as_str()
+            .contains("Rectangle|logical-caption|logical-caption|")
+    );
+
+    slint::set_tree_stylesheet(
+        "/* comment */ .device { width: 120px; background: linear-gradient(to right, #112233, #445566) }
+         #raw { font-family: 'Consolas'; font-size: 18px; font-weight: 700 }
+         Text { font-size: 12px }",
+    ).unwrap();
+    assert!(matches!(fixture.get_row_paint(), slint::Brush::LinearGradient(_)));
+    assert_eq!(fixture.get_row_width(), 120.);
+    assert_eq!(fixture.get_caption_size(), 18.);
+    assert_eq!(fixture.get_caption_weight(), 700);
+    assert_eq!(fixture.get_caption_family().as_str(), "Consolas");
+    slint::set_tree_stylesheet("").unwrap();
+    assert_eq!(fixture.get_row_width(), 80.);
+    assert_eq!(fixture.get_caption_size(), 16.);
+    assert_eq!(fixture.get_caption_weight(), 400);
+    assert_eq!(fixture.get_caption_family().as_str(), "Segoe UI");
 
     check_repeated_hover();
 }

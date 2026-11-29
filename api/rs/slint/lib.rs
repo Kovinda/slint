@@ -510,6 +510,19 @@ pub fn set_tree_stylesheet(source: &str) -> Result<(), &'static str> {
         .set_tree_stylesheet(source)
 }
 
+/// Experimental stylesheet API for host controls with app-defined properties.
+pub mod tree_css {
+    pub use i_slint_core::tree_css::{Stylesheet, Value};
+
+    /// Install the compiled stylesheet for the current Slint context.
+    pub fn install(sheet: alloc::rc::Rc<Stylesheet>) -> Result<(), &'static str> {
+        i_slint_core::SlintContext::current()
+            .ok_or("create a Slint component before setting its stylesheet")?
+            .set_compiled_tree_stylesheet(sheet);
+        Ok(())
+    }
+}
+
 #[i_slint_core_macros::slint_doc]
 /// This module contains some of the enums and structs from the Slint language.
 ///

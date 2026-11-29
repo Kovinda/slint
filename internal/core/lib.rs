@@ -72,7 +72,8 @@ mod testing;
 pub mod textlayout;
 pub mod timers;
 pub mod translations;
-mod tree_css;
+#[doc(hidden)]
+pub mod tree_css;
 pub mod window;
 
 #[doc(inline)]

@@ -18,18 +18,24 @@ descendant and direct-child combinators, and comma-separated selector lists.
 ID specificity wins over class and state specificity, then type specificity.
 Later rules win ties.
 
-Declare a string property named `css-class` for classes and `css-state` for states.
-Use space-separated values.
-Bind state to a control's live input, for example
-`property <string> css-state: touch.has-hover ? "hover" : "";`.
+Set `css-class` to a space-separated list of classes.
+Elements exposing input state provide hover, press, disabled, and focus state.
+A wrapper with one direct touch area also picks up its hover and press state.
+Use the optional `css-state` string binding to supply custom states.
 The recognized states are `hover`, `pressed`, `disabled`, and `focus`.
 The compiler generates ancestry from actual placement; no selector paths are authored in Slint files.
 
-This first implementation only styles `Text.color` with `#RRGGBB` or `#RRGGBBAA`.
-It layers the stylesheet over the declarative color binding.
-Two-way color bindings aren't overridden.
-It doesn't define CSS inheritance, automatic pseudo-classes, layout declarations,
-or browser compatibility.
+Style colors, gradients, font properties, borders, and explicitly bound
+geometry and layout properties.
+Supply host palette names when compiling a sheet with `Stylesheet::parse_with_variables`.
+The stylesheet overrides declarative bindings without replacing them.
+Two-way bindings aren't overridden.
+It doesn't define CSS inheritance or browser compatibility.
+
+Composite controls can declare a string property named `css-context`.
+The compiler binds it to the authored element path instead of directly overriding
+the control's properties. A host adapter can use `Stylesheet::resolve` to apply
+the cascade to the control's logical property groups.
 
 Run the Rust integration test with:
 

@@ -141,8 +141,29 @@ macro_rules! for_each_builtin_function {
             StringIsFloat: pure fn string_is_float(&context, s: SharedString) -> bool { context.parse_number(&s).is_some() }
             /// the "42".is_empty
             StringIsEmpty: pure fn string_is_empty(s: SharedString) -> bool { s.is_empty() }
-            TreeCssColor: pure fn tree_css_color(&context, path: SharedString, fallback: Brush) -> Brush {
-                context.tree_css_color(path.as_str(), fallback)
+            TreeCssPaint: pure fn tree_css_paint(&context, path: SharedString, key: SharedString, fallback: Brush) -> Brush {
+                context.tree_css_value(path.as_str(), key.as_str(), |value| match value {
+                    Some(crate::tree_css::Value::Paint(paint)) => paint.clone(),
+                    _ => fallback,
+                })
+            }
+            TreeCssLength: pure fn tree_css_length(&context, path: SharedString, key: SharedString, fallback: Coord) -> Coord {
+                context.tree_css_value(path.as_str(), key.as_str(), |value| match value {
+                    Some(crate::tree_css::Value::Length(length)) => *length as Coord,
+                    _ => fallback,
+                })
+            }
+            TreeCssInteger: pure fn tree_css_integer(&context, path: SharedString, key: SharedString, fallback: i32) -> i32 {
+                context.tree_css_value(path.as_str(), key.as_str(), |value| match value {
+                    Some(crate::tree_css::Value::Integer(number)) => *number,
+                    _ => fallback,
+                })
+            }
+            TreeCssText: pure fn tree_css_text(&context, path: SharedString, key: SharedString, fallback: SharedString) -> SharedString {
+                context.tree_css_value(path.as_str(), key.as_str(), |value| match value {
+                    Some(crate::tree_css::Value::Text(text)) => text.clone(),
+                    _ => fallback,
+                })
             }
             /// the "42".length
             StringCharacterCount: pure fn string_character_count(s: SharedString) -> i32 {
