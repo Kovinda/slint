@@ -50,6 +50,12 @@ export component Example inherits Window {
 
 Same as <Link type="ScrollView"/>.
 
+- `row-alignment` (*in* *enum ScrollAlignment*): Alignment used by `ensure-row-visible`.
+  The default, `nearest`, keeps visible rows stationary.
+  Set `start`, `center`, or `end` to align the requested row even when it's already visible.
+  Content bounds limit alignment at the start and end of the list.
+  Rows taller than the viewport align to its start when `center` is selected.
+
 
 ## Callbacks
 
@@ -60,7 +66,7 @@ Same as <Link type="ScrollView"/>.
 ### ensure-row-visible(row: int, behavior: ScrollBehavior)
 
 Call this function to scroll the list so that the row at index `row` is fully visible.
-A row above the viewport, or a row taller than the viewport, ends up at the top edge.
+With the default `row-alignment: nearest`, a row above the viewport, or a row taller than the viewport, ends up at the top edge.
 Any other row ends up at the bottom edge.
 A row that's already fully visible doesn't move, but a running scroll animation stops.
 If `row` is out of range, the call does nothing.

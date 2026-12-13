@@ -6,7 +6,7 @@
 use crate::Coord;
 use crate::animations::simulations::{PositionSimulation, Simulation};
 use crate::item_tree::ItemWeak;
-use crate::items::{Dimension, Flickable};
+use crate::items::{Dimension, Flickable, ScrollAlignment};
 use crate::model::repeater::scroll::accelerate_jump_decelerate::AccelerateJumpDecelerate;
 use crate::model::repeater::{RepeaterInstanceOps, RepeaterLayoutState};
 use alloc::rc::Weak;
@@ -20,9 +20,19 @@ pub(crate) enum RowAlignment {
     #[default]
     Top,
     Bottom,
+    Center,
 }
 
 impl RowAlignment {
+    pub(super) fn requested(alignment: ScrollAlignment) -> Option<Self> {
+        match alignment {
+            ScrollAlignment::Nearest => None,
+            ScrollAlignment::Start => Some(Self::Top),
+            ScrollAlignment::Center => Some(Self::Center),
+            ScrollAlignment::End => Some(Self::Bottom),
+        }
+    }
+
     /// The edge for a row at `top` in the viewport, or `None` if the row is fully visible.
     /// If `None` we don't need to scroll because it is fully in view
     pub(super) fn for_row(top: Coord, height: Coord, viewport_height: Coord) -> Option<Self> {
@@ -43,6 +53,7 @@ impl RowAlignment {
         match self {
             Self::Top => -top,
             Self::Bottom => viewport_height - (top + height),
+            Self::Center => (viewport_height - height).max(0 as Coord) / 2 as Coord - top,
         }
     }
 }
@@ -58,6 +69,7 @@ pub(super) struct ScrollToRowRequest {
     pub(super) row: usize,
     pub(super) flickable: ItemWeak,
     pub(super) animation: ScrollAnimation,
+    pub(super) alignment: ScrollAlignment,
 }
 
 impl ScrollToRowRequest {
@@ -111,8 +123,13 @@ pub(super) fn advance_scroll_to_row(
     match &mut request.animation {
         ScrollAnimation::Instant(_) => return None,
         ScrollAnimation::AccelerateJumpDecelerate(sim) => {
-            let alignment = RowAlignment::for_row(top, row_height, viewport_height)?;
+            let alignment = RowAlignment::requested(request.alignment)
+                .or_else(|| RowAlignment::for_row(top, row_height, viewport_height))?;
             let distance = alignment.distance(top, row_height, viewport_height) as f32;
+            // Subpixel rounding must not restart a centered scroll indefinitely.
+            if distance.abs() < 0.5 {
+                return None;
+            }
             sim.advance(viewport_height, alignment, distance, jumped, &request.flickable)?;
         }
     };
@@ -154,7 +171,14 @@ pub(super) fn smooth_scroll_layout(
     let (top_anchor, row_height) = row_geometry(state, heights.clone(), request.row);
     let distance = alignment.distance(top_anchor + content_y, row_height, viewport_height);
 
-    let jump = sim.should_jump(viewport_height, distance).map(|landing| (alignment, landing));
+    let jump = sim.should_jump(viewport_height, distance).map(|landing| {
+        let landing = if matches!(alignment, RowAlignment::Center) && distance > 0 as Coord {
+            -landing
+        } else {
+            landing
+        };
+        (alignment, landing)
+    });
     let lookahead = if distance.abs() <= sim.lookahead_limit(viewport_height) {
         viewport_height + distance.abs()
     } else {
@@ -169,6 +193,9 @@ pub(super) fn smooth_scroll_layout(
     let (extra_above, extra_below) = match jump {
         Some((RowAlignment::Top, landing)) => (landing, 0 as Coord),
         Some((RowAlignment::Bottom, landing)) => (0 as Coord, landing + viewport_height),
+        Some((RowAlignment::Center, landing)) => {
+            (landing.abs() + viewport_height, landing.abs() + viewport_height)
+        }
         None if distance > 0 as Coord => {
             let has_rows = ops.len() > 0;
             let first_middle = has_rows.then(|| top + height(0) / 2 as Coord);

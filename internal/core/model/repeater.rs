@@ -13,7 +13,7 @@ use super::model_peer::{ModelChangeListener, ModelChangeListenerContainer};
 use super::{Model, ModelExt, ModelRc};
 use crate::api::LogicalPosition;
 use crate::item_tree::{ItemTreeVTable, TraversalOrder};
-use crate::items::{Flickable, ItemRc, ScrollBehavior};
+use crate::items::{Flickable, ItemRc, ScrollAlignment, ScrollBehavior};
 use crate::layout::Orientation;
 use crate::lengths::{LogicalLength, RectLengths};
 use crate::model::repeater::scroll::accelerate_jump_decelerate::AccelerateJumpDecelerate;
@@ -408,6 +408,9 @@ fn update_visible_instances(
                 // If the row is taller than listview_height, then we ignore the
                 // alignment and align to top
                 (listview_height - row_height).max(0. as Coord) + beyond_edge
+            }
+            scroll::RowAlignment::Center => {
+                (listview_height - row_height).max(0. as Coord) / 2 as Coord + beyond_edge
             }
         };
         (row, row_top)
@@ -834,6 +837,7 @@ fn listview_ensure_row_visible(
     row_count: usize,
     row: i32,
     behavior: ScrollBehavior,
+    alignment: ScrollAlignment,
     flickable_rc: &ItemRc,
 ) -> bool {
     let Some(row) = usize::try_from(row).ok().filter(|row| *row < row_count) else {
@@ -864,14 +868,16 @@ fn listview_ensure_row_visible(
     let animation = match (row_in_viewport, behavior) {
         (None, ScrollBehavior::Instant) => {
             stop_scrolling();
-            scroll::ScrollAnimation::Instant(scroll::RowAlignment::Bottom)
+            scroll::ScrollAnimation::Instant(
+                scroll::RowAlignment::requested(alignment).unwrap_or(scroll::RowAlignment::Bottom),
+            )
         }
         (None, ScrollBehavior::Smooth) => {
             scroll::ScrollAnimation::AccelerateJumpDecelerate(AccelerateJumpDecelerate::new())
         }
         (Some((top_anchor, row_height)), behavior) => {
-            let Some(alignment) =
-                scroll::RowAlignment::for_row(top_anchor, row_height, viewport_height)
+            let Some(alignment) = scroll::RowAlignment::requested(alignment)
+                .or_else(|| scroll::RowAlignment::for_row(top_anchor, row_height, viewport_height))
             else {
                 // The row is already in view, so we don't have to scroll. Stop any scrolling
                 *scroll_to_row = None;
@@ -897,8 +903,12 @@ fn listview_ensure_row_visible(
             }
         }
     };
-    *scroll_to_row =
-        Some(scroll::ScrollToRowRequest { row, flickable: flickable_rc.downgrade(), animation });
+    *scroll_to_row = Some(scroll::ScrollToRowRequest {
+        row,
+        flickable: flickable_rc.downgrade(),
+        animation,
+        alignment,
+    });
     true
 }
 
@@ -914,6 +924,7 @@ impl<C: RepeatedItemTree + 'static> Repeater<C> {
         self: Pin<&Self>,
         row: i32,
         behavior: ScrollBehavior,
+        alignment: ScrollAlignment,
         flickable_rc: &ItemRc,
     ) {
         let row_count = self.model().row_count();
@@ -922,6 +933,7 @@ impl<C: RepeatedItemTree + 'static> Repeater<C> {
             row_count,
             row,
             behavior,
+            alignment,
             flickable_rc,
         ) {
             self.data().is_dirty.set(true);
@@ -1184,6 +1196,7 @@ fn listview_ensure_instance_row_visible(
     row_count: usize,
     row: i32,
     behavior: ScrollBehavior,
+    alignment: ScrollAlignment,
     flickable_rc: &ItemRc,
 ) -> bool {
     let (state, heights, mut scroll_to_row) = {
@@ -1203,6 +1216,7 @@ fn listview_ensure_instance_row_visible(
         row_count,
         row,
         behavior,
+        alignment,
         flickable_rc,
     );
     inner.borrow_mut().scroll_to_row = scroll_to_row;
@@ -1574,6 +1588,7 @@ mod ffi {
         row_count: usize,
         row: i32,
         behavior: ScrollBehavior,
+        alignment: ScrollAlignment,
         flickable_rc: &ItemRc,
     ) -> bool {
         let heights = heights
@@ -1594,6 +1609,7 @@ mod ffi {
             row_count,
             row,
             behavior,
+            alignment,
             flickable_rc,
         );
         *storage = request.map(Box::new);

@@ -641,7 +641,7 @@ fn lower_listview_ensure_row_visible(
     args: &[tree_Expression],
     ctx: &mut ExpressionLoweringCtx,
 ) -> llr_Expression {
-    let [tree_Expression::ElementReference(e), flickable, row, behavior] = args else {
+    let [tree_Expression::ElementReference(e), flickable, row, behavior, alignment] = args else {
         panic!("invalid arguments to ListViewEnsureRowVisible");
     };
     let repeated = e.upgrade().unwrap();
@@ -667,6 +667,7 @@ fn lower_listview_ensure_row_visible(
             lower_expression(flickable, ctx),
             lower_expression(row, ctx),
             lower_expression(behavior, ctx),
+            lower_expression(alignment, ctx),
         ],
         source_location: None,
     }

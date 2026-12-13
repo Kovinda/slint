@@ -1,0 +1,98 @@
+// Copyright © SixtyFPS GmbH <info@slint.dev>
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
+
+import { ListView } from "std-widgets.slint";
+
+export component TestCase inherits Window {
+    width: 300px;
+    height: 320px;
+    in property <ScrollAlignment> alignment: center;
+    callback scroll-to(int, ScrollBehavior);
+    scroll-to(row, behavior) => { list.ensure-row-visible(row, behavior); }
+    in-out property <int> clicked-row: -1;
+    in-out property <length> clicked-y;
+    in-out property <int> created: 0;
+    out property <length> content-y <=> list.content-y;
+    list := ListView {
+        x: 0px;
+        y: 0px;
+        width: 300px;
+        height: 300px;
+        row-alignment: root.alignment;
+        for i in 10000: Rectangle {
+            init => { root.created += 1; }
+            height: i == 700 ? 500px : (20 + i.mod(3) * 15) * 1px;
+            TouchArea {
+                clicked => { root.clicked-row = i; root.clicked-y = self.mouse-y; }
+            }
+        }
+    }
+}
+
+/*
+```rust
+use slint::language::{ScrollAlignment, ScrollBehavior};
+use slint::{platform::{PointerEventButton, WindowEvent}, LogicalPosition};
+let instance = TestCase::new().unwrap();
+let window = instance.window();
+let probe = |y: f32| {
+    instance.set_clicked_row(-1);
+    let position = LogicalPosition::new(100., y);
+    window.dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
+    window.dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
+    (instance.get_clicked_row(), instance.get_clicked_y())
+};
+let scroll = |row| {
+    instance.invoke_scroll_to(row, ScrollBehavior::Instant);
+    window.dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(100., 310.) });
+};
+for row in [5003, 12, 5010, 100] {
+    let before = instance.get_created();
+    scroll(row);
+    let (actual, y) = probe(150.);
+    assert_eq!(actual, row);
+    assert!((y - (20 + row % 3 * 15) as f32 / 2.).abs() < 1., "row {row}: {y}");
+    assert!(instance.get_created() - before < 128, "far jumps must remain virtualized");
+}
+for row in [8500, 50, 51] {
+    instance.invoke_scroll_to(row, ScrollBehavior::Smooth);
+    let mut previous = instance.get_content_y();
+    let mut stable = 0;
+    for _ in 0..240 {
+        slint_testing::mock_elapsed_time(16);
+        window.dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(100., 310.) });
+        let current = instance.get_content_y();
+        stable = if (current - previous).abs() < 0.01 { stable + 1 } else { 0 };
+        previous = current;
+        if stable >= 3 { break; }
+    }
+    assert!(stable >= 3, "smooth centered scroll must settle");
+    let (actual, y) = probe(150.);
+    assert_eq!(actual, row);
+    assert!((y - (20 + row % 3 * 15) as f32 / 2.).abs() < 1.);
+}
+scroll(700);
+assert_eq!(probe(2.), (700, 2.));
+instance.set_alignment(ScrollAlignment::Start);
+scroll(1234);
+assert_eq!(probe(2.), (1234, 2.));
+instance.set_alignment(ScrollAlignment::End);
+scroll(1234);
+assert_eq!(probe(298.).0, 1234);
+instance.set_alignment(ScrollAlignment::Center);
+scroll(0);
+assert_eq!(probe(2.), (0, 2.));
+scroll(9999);
+assert_eq!(probe(298.).0, 9999);
+instance.set_alignment(ScrollAlignment::Nearest);
+let before = instance.get_content_y();
+scroll(9999);
+assert_eq!(instance.get_content_y(), before, "nearest preserves an already visible row");
+scroll(5000);
+assert_eq!(probe(2.), (5000, 2.));
+let before = instance.get_content_y();
+scroll(-1);
+scroll(10000);
+assert_eq!(instance.get_content_y(), before, "invalid row indices do not move the viewport");
+```
+*/

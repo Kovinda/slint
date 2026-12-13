@@ -1323,6 +1323,7 @@ public:
     /// Scrolls the ListView that the Flickable `flickable_rc` belongs to, so that `row` is fully
     /// visible, see `Repeater::listview_ensure_row_visible` in Rust.
     void listview_ensure_row_visible(int row, cbindgen_private::ScrollBehavior behavior,
+                                     cbindgen_private::ScrollAlignment alignment,
                                      const cbindgen_private::ItemRc &flickable_rc) const
     {
         refresh_model();
@@ -1338,7 +1339,7 @@ public:
         if (cbindgen_private::slint_repeater_listview_ensure_row_visible(
                     &inner->layout_state, &inner->scroll_to_row,
                     private_api::make_slice(heights.data(), heights.size()), row_count(), row,
-                    behavior, &flickable_rc)) {
+                    behavior, alignment, &flickable_rc)) {
             inner->is_dirty.set(true);
         }
     }

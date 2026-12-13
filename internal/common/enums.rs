@@ -732,6 +732,19 @@ macro_rules! for_each_enums {
                 ShowAll,
             }
 
+            /// The alignment of a row requested by a ListView.
+            #[non_exhaustive]
+            pub enum ScrollAlignment {
+                /// Keep visible rows stationary and align other rows to the nearest edge.
+                Nearest,
+                /// Align the row with the start of the viewport.
+                Start,
+                /// Center the row in the viewport.
+                Center,
+                /// Align the row with the end of the viewport.
+                End,
+            }
+
             /// This enum describes how to scroll to a specific position
             #[non_exhaustive]
             pub enum ScrollBehavior {

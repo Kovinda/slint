@@ -5354,17 +5354,19 @@ fn compile_builtin_function_call(
                 llr::Expression::PropertyReference(flickable),
                 row,
                 behavior,
+                alignment,
             ] = arguments
             else {
                 panic!("internal error: invalid args to ListViewEnsureRowVisible {arguments:?}")
             };
             let row = compile_expression(row, ctx);
             let behavior = compile_expression(behavior, ctx);
+            let alignment = compile_expression(alignment, ctx);
             access_member(repeater, ctx).then_named("repeater", |repeater| {
                 item_owner(flickable).then(|owner| {
                     let (_, flickable_rc) = native_item_from_owner(flickable, ctx, owner);
                     format!(
-                        "{repeater}.listview_ensure_row_visible({row}, {behavior}, ::slint::cbindgen_private::ItemRc{{ {flickable_rc} }})"
+                        "{repeater}.listview_ensure_row_visible({row}, {behavior}, {alignment}, ::slint::cbindgen_private::ItemRc{{ {flickable_rc} }})"
                     )
                 })
             })

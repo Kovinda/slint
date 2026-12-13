@@ -5123,14 +5123,16 @@ fn compile_builtin_function_call(
                 Expression::PropertyReference(flickable),
                 row,
                 behavior,
+                alignment,
             ] = arguments
             {
                 let row = compile_expression(row, ctx);
                 let behavior = compile_expression(behavior, ctx);
+                let alignment = compile_expression(alignment, ctx);
                 item_owner(flickable).map_or_default(|owner| {
                     let (_, item_rc) = native_item_from_owner(flickable, ctx, &owner);
                     access_member(repeater, ctx).then_named("repeater", |repeater| {
-                        quote!(#repeater.listview_ensure_row_visible(#row, #behavior, &#item_rc))
+                        quote!(#repeater.listview_ensure_row_visible(#row, #behavior, #alignment, &#item_rc))
                     })
                 })
             } else {

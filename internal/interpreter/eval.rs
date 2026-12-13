@@ -25,7 +25,7 @@ use i_slint_core::graphics::{
     Brush, ConicGradientBrush, GradientStop, LinearGradientBrush, RadialGradientBrush,
 };
 use i_slint_core::item_tree::ItemRc;
-use i_slint_core::items::ScrollBehavior;
+use i_slint_core::items::{ScrollAlignment, ScrollBehavior};
 use i_slint_core::model::{Model, ModelExt, ModelRc, SharedVectorModel};
 use i_slint_core::{Color, SharedString, SharedVector};
 #[cfg(not(feature = "std"))]
@@ -2611,6 +2611,7 @@ fn call_builtin_function(
                 Expression::PropertyReference(flickable),
                 row,
                 behavior,
+                alignment,
             ] = arguments
                 && let LocalMemberIndex::Repeater(repeater_idx) = &local_reference.reference
                 && let Some(instance) = try_walk_to(ctx, *parent_level, local_reference)
@@ -2622,11 +2623,18 @@ fn call_builtin_function(
                 let row: i32 = eval_expression(ctx, row).try_into().unwrap_or_default();
                 let behavior: ScrollBehavior =
                     eval_expression(ctx, behavior).try_into().unwrap_or_default();
+                let alignment: ScrollAlignment =
+                    eval_expression(ctx, alignment).try_into().unwrap_or_default();
                 let flickable_rc = i_slint_core::items::ItemRc::new(
                     VRc::into_dyn(flickable_instance),
                     flat_idx as u32,
                 );
-                repeater.as_ref().listview_ensure_row_visible(row, behavior, &flickable_rc);
+                repeater.as_ref().listview_ensure_row_visible(
+                    row,
+                    behavior,
+                    alignment,
+                    &flickable_rc,
+                );
                 return Value::Void;
             }
 

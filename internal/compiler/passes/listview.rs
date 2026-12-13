@@ -5,9 +5,10 @@
 
 use crate::builtin_functions::BuiltinFunction;
 use crate::diagnostics::BuildDiagnostics;
-use crate::element_type::ElementType;
+use crate::element_type::{ElementType, PropertyLookupMode};
 use crate::expression_tree::{Callable, Expression};
 use crate::langtype::Type;
+use crate::namedreference::NamedReference;
 use crate::object_tree::{Component, DEFAULT_SLOT_NAME, Element, ElementRc};
 use crate::typeregister;
 use std::rc::Rc;
@@ -101,6 +102,20 @@ pub fn lower_ensure_row_visible(root_component: &Rc<Component>, diag: &mut Build
                     Expression::FunctionParameterReference {
                         index: 1,
                         ty: Type::Enumeration(typeregister::BUILTIN.enums.ScrollBehavior.clone()),
+                    },
+                    if listview_elem
+                        .lookup_property("row-alignment", PropertyLookupMode::InternalName)
+                        .property_type
+                        == Type::Enumeration(typeregister::BUILTIN.enums.ScrollAlignment.clone())
+                    {
+                        Expression::PropertyReference(NamedReference::new(
+                            &nr.element(),
+                            "row-alignment".into(),
+                        ))
+                    } else {
+                        Expression::EnumerationValue(
+                            typeregister::BUILTIN.enums.ScrollAlignment.clone().default_value(),
+                        )
                     },
                 ],
                 source_location: None,
