@@ -60,6 +60,96 @@ fn layout_text(text: &str) -> Layout {
     layout_text_with_options(text, LayoutOptions::default())
 }
 
+#[test]
+fn progressive_highlight_measures_shaped_advance_without_relayout() {
+    let text = "office";
+    let layout = layout_text(text);
+    let band = PhysicalLength::new(f32::NEG_INFINITY)..PhysicalLength::new(f32::INFINITY);
+    let width = |progress| {
+        layout
+            .progressive_geometry(0..text.len(), progress, &band, |x| x)
+            .backgrounds()
+            .map(|rect| rect.width())
+            .sum::<f32>()
+    };
+    let full = width(1.0);
+    assert!(full > 0.0);
+    assert_eq!(width(0.0), 0.0);
+    assert!((width(0.25) - full * 0.25).abs() < 0.01);
+    assert!((width(0.75) - full * 0.75).abs() < 0.01);
+    assert_eq!(width(f32::NAN), 0.0);
+    assert!((width(2.0) - full).abs() < 0.01);
+}
+
+#[test]
+fn progressive_highlight_wraps_and_keeps_offscreen_progress() {
+    let text = "averylongwordthatwrapsacrossseverallines";
+    let layout = layout_text_with_builder(
+        text,
+        super::shaping::wrap_builder_for_tests(),
+        LayoutOptions { max_width: Some(LogicalLength::new(45.0)), ..Default::default() },
+    );
+    let all = PhysicalLength::new(f32::NEG_INFINITY)..PhysicalLength::new(f32::INFINITY);
+    let spans = layout.progressive_geometry(0..text.len(), 0.5, &all, |x| x);
+    let full = layout.progressive_geometry(0..text.len(), 1.0, &all, |x| x);
+    assert!(full.0.len() >= 3, "fixture must wrap");
+    let width =
+        |spans: &selection::SelectionSpans| spans.backgrounds().map(|r| r.width()).sum::<f32>();
+    assert!((width(&spans) - width(&full) * 0.5).abs() < 0.01);
+    let band = PhysicalLength::new(20.0)..PhysicalLength::new(35.0);
+    let clipped = layout.progressive_geometry(0..text.len(), 0.5, &band, |x| x);
+    let expected =
+        spans.backgrounds().filter(|r| r.max_y() >= 20.0 && r.min_y() <= 35.0).collect::<Vec<_>>();
+    assert_eq!(clipped.backgrounds().collect::<Vec<_>>(), expected);
+}
+
+#[test]
+fn progressive_highlight_follows_rtl_and_preserves_prefixes() {
+    let text = "אבגדה";
+    let layout = layout_text(text);
+    let band = PhysicalLength::new(f32::NEG_INFINITY)..PhysicalLength::new(f32::INFINITY);
+    let full = layout.progressive_geometry(0..text.len(), 1.0, &band, |x| x);
+    let half = layout.progressive_geometry(0..text.len(), 0.5, &band, |x| x);
+    let right = |spans: &selection::SelectionSpans| {
+        spans.backgrounds().map(|r| r.max_x()).fold(0.0, f32::max)
+    };
+    assert!(!half.is_empty());
+    assert!((right(&half) - right(&full)).abs() < 0.01, "RTL must begin on the right");
+    let text = "first second";
+    let layout = layout_text(text);
+    let before = layout.progressive_geometry(6..text.len(), 0.0, &band, |x| x);
+    let expected = layout.selection_geometry(0..6, &band, |x| x);
+    assert_eq!(
+        before.backgrounds().collect::<Vec<_>>(),
+        expected.backgrounds().collect::<Vec<_>>()
+    );
+    for text in ["abcאבגdef", "සිංහල", "हिन्दी", "日本語", "العربية"]
+    {
+        let layout = layout_text(text);
+        let full = layout.progressive_geometry(0..text.len(), 1.0, &band, |x| x);
+        let partial = layout.progressive_geometry(0..text.len(), 0.3, &band, |x| x);
+        let width =
+            |spans: &selection::SelectionSpans| spans.backgrounds().map(|r| r.width()).sum::<f32>();
+        assert!((width(&partial) - width(&full) * 0.3).abs() < 0.01, "{text}");
+    }
+}
+
+#[test]
+fn progressive_highlight_validates_utf8_and_empty_ranges() {
+    use crate::item_rendering::RenderText;
+    let text = alloc::boxed::Box::pin(crate::items::ComplexText::default());
+    text.text.set("සිංහල".into());
+    text.highlight_start.set(1);
+    text.highlight_end.set(4);
+    assert!(text.as_ref().sweep().is_none());
+    text.highlight_start.set(0);
+    text.highlight_end.set("සිංහල".len() as i32);
+    text.highlight_progress.set(f32::INFINITY);
+    assert_eq!(text.as_ref().sweep().unwrap().progress, 0.0);
+    text.highlight_start.set(-1);
+    assert!(text.as_ref().sweep().is_none());
+}
+
 fn visual_line_count(text: &str) -> usize {
     layout_text(text).paragraphs.iter().map(|p| p.layout.lines().len()).sum()
 }

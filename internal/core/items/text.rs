@@ -63,6 +63,10 @@ pub struct ComplexText {
     pub stroke: Property<Brush>,
     pub stroke_width: Property<LogicalLength>,
     pub stroke_style: Property<TextStrokeStyle>,
+    pub highlight_start: Property<i32>,
+    pub highlight_end: Property<i32>,
+    pub highlight_progress: Property<f32>,
+    pub highlight_color: Property<Brush>,
     pub cached_rendering_data: CachedRenderingData,
 }
 
@@ -197,6 +201,20 @@ impl RenderString for ComplexText {
 }
 
 impl RenderText for ComplexText {
+    fn sweep(self: Pin<&Self>) -> Option<crate::item_rendering::TextSweep> {
+        let start = usize::try_from(self.highlight_start()).ok()?;
+        let end = usize::try_from(self.highlight_end()).ok()?;
+        let text = self.text();
+        if start > end || end == 0 || text.get(start..end).is_none() {
+            return None;
+        }
+        let progress = self.highlight_progress();
+        Some(crate::item_rendering::TextSweep {
+            range: start..end,
+            progress: if progress.is_finite() { progress.clamp(0.0, 1.0) } else { 0.0 },
+            foreground: self.highlight_color(),
+        })
+    }
     fn target_size(self: Pin<&Self>) -> LogicalSize {
         LogicalSize::from_lengths(self.width(), self.height())
     }

@@ -630,6 +630,20 @@ pub trait RenderText: RenderString {
     fn selection(self: Pin<&Self>) -> Option<TextSelection> {
         None
     }
+    fn sweep(self: Pin<&Self>) -> Option<TextSweep> {
+        None
+    }
+}
+
+/// A foreground sweep over shaped glyphs, without changing text layout.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextSweep {
+    /// UTF-8 byte range of the current segment. Earlier text is fully highlighted.
+    pub range: core::ops::Range<usize>,
+    /// Fraction of the segment's visual advance, in logical reading order.
+    pub progress: f32,
+    /// Foreground used for the highlighted glyphs.
+    pub foreground: Brush,
 }
 
 /// A stretch of a text item's text drawn as selected.

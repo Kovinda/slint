@@ -407,6 +407,25 @@ for glyph in &shape_buffer.glyphs {
 }
 ```
 
+## Progressive Foreground Highlights
+
+`Text` exposes `highlight-start`, `highlight-end`, `highlight-progress`, and `highlight-color` in the Kirameki fork.
+The range uses UTF-8 byte offsets into the original text.
+Earlier text is fully highlighted; progress sweeps the current range in logical reading order.
+Equal offsets highlight only the prefix, which represents a pause between timed words.
+Invalid ranges disable the highlight, and non-finite progress behaves as zero.
+
+Shared-Parley renderers derive clips from the cached shaped layout, without splitting or restyling glyphs.
+Wrapped words distribute their progress across all their visual advances, including offscreen fragments.
+Right-to-left runs sweep from the right, while mixed-direction ranges retain logical run order.
+Only glyph color changes; layout, accessibility text, font fallback, and cursor geometry stay unchanged.
+Other renderers retain ordinary text rendering.
+
+This follows the range-geometry approach used by Flutter's
+[TextPainter.getBoxesForSelection](https://api.flutter.dev/flutter/painting/TextPainter/getBoxesForSelection.html)
+and Compose's [TextLayoutResult.getPathForRange](https://developer.android.com/reference/kotlin/androidx/compose/ui/text/TextLayoutResult).
+The implementation extends Slint's existing selection clipping, including partial ligature recoloring.
+
 ## Testing
 
 ```sh

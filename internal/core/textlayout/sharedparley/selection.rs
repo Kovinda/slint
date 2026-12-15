@@ -99,6 +99,73 @@ pub(super) fn run_coverage(run_x: &Range<f32>, spans: &[SelectionSpan]) -> RunCo
 }
 
 impl Layout {
+    pub(super) fn progressive_geometry(
+        &self,
+        range: Range<usize>,
+        progress: f32,
+        visible_band: &Range<PhysicalLength>,
+        snap_x: impl Fn(f32) -> f32,
+    ) -> SelectionSpans {
+        let mut result = self.selection_geometry(0..range.start, visible_band, &snap_x);
+        let all = PhysicalLength::new(f32::NEG_INFINITY)..PhysicalLength::new(f32::INFINITY);
+        let mut segments = Vec::new();
+        for paragraph in &self.paragraphs {
+            for line in paragraph.layout.lines() {
+                for run in line.runs() {
+                    let run_range = run.text_range();
+                    let start = range.start.max(paragraph.range.start + run_range.start);
+                    let end = range.end.min(paragraph.range.start + run_range.end);
+                    if start >= end {
+                        continue;
+                    }
+                    for span in self.selection_geometry(start..end, &all, |x| x).0 {
+                        segments.push((start, run.is_rtl(), span));
+                    }
+                }
+            }
+        }
+        segments.sort_by_key(|(start, _, span)| (*start, span.paragraph, span.line));
+        let mut remaining =
+            segments.iter().map(|(_, _, span)| span.background.width()).sum::<f32>()
+                * if progress.is_finite() { progress.clamp(0.0, 1.0) } else { 0.0 };
+        for (_, rtl, mut span) in segments {
+            let width = remaining.min(span.background.width()).max(0.0);
+            remaining -= width;
+            if width <= 0.0 {
+                break;
+            }
+            let x = if rtl { span.background.max_x() - width } else { span.background.min_x() };
+            let left = snap_x(x);
+            let right = snap_x(x + width);
+            span.background.origin.x = left;
+            span.background.size.width = (right - left).max(0.0);
+            if span.background.height() > 0.0
+                && span.background.width() > 0.0
+                && PhysicalLength::new(span.background.max_y()) >= visible_band.start
+                && PhysicalLength::new(span.background.min_y()) <= visible_band.end
+            {
+                result.0.push(span);
+            }
+        }
+        result.0.sort_by(|a, b| {
+            (a.paragraph, a.line)
+                .cmp(&(b.paragraph, b.line))
+                .then_with(|| a.x().start.total_cmp(&b.x().start))
+        });
+        let mut merged: Vec<SelectionSpan> = Vec::new();
+        for span in result.0 {
+            if let Some(last) = merged.last_mut().filter(|last| {
+                (last.paragraph, last.line) == (span.paragraph, span.line)
+                    && span.x().start <= last.x().end
+            }) {
+                last.background.size.width = last.x().end.max(span.x().end) - last.x().start;
+            } else {
+                merged.push(span);
+            }
+        }
+        SelectionSpans(merged)
+    }
+
     /// Resolves `selection_range` into per-line horizontal spans, for the lines whose boxes may
     /// intersect `visible_band` (a physical y range in item coordinates; spans feed drawing only,
     /// so off-screen lines need none). Pass an unbounded band to resolve everything.

@@ -261,6 +261,7 @@ pub fn draw_text(
     let text_overflow = text.overflow();
     let text_color = text.color().color();
     let text_selection = text.selection();
+    let text_sweep = text.sweep();
 
     let _ = with_render_text_layout(
         scale_factor,
@@ -291,7 +292,7 @@ pub fn draw_text(
 
             if render {
                 let mut selection_spans = SelectionSpans::default();
-                let selection = text_selection.and_then(|selection| {
+                let selection = if let Some(selection) = text_selection {
                     draw_selection_background(
                         item_renderer,
                         layout,
@@ -300,7 +301,19 @@ pub fn draw_text(
                         selection.foreground,
                         &mut selection_spans,
                     )
-                });
+                } else if let Some(sweep) = text_sweep {
+                    selection_spans = layout.progressive_geometry(
+                        sweep.range,
+                        sweep.progress,
+                        &draw::visible_band(item_renderer),
+                        |x| item_renderer.snap_selection_x(x),
+                    );
+                    item_renderer.platform_text_fill_brush(sweep.foreground, size).map(
+                        |foreground| SelectionRendering { spans: &selection_spans, foreground },
+                    )
+                } else {
+                    None
+                };
                 layout.draw(
                     item_renderer,
                     platform_fill_brush,

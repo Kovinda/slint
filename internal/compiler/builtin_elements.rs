@@ -1188,6 +1188,20 @@ fn build(l: &mut Loader) {
         /// ```
         /// \default 1
         in property <float> line-height-factor: 1;
+        /// UTF-8 byte offset where the current highlighted segment starts.
+        /// Text before this offset is fully highlighted.
+        /// Invalid byte ranges disable the highlight.
+        in property <int> highlight-start;
+        /// Exclusive UTF-8 byte offset where the highlighted segment ends.
+        /// Equal start and end offsets highlight only the preceding text.
+        in property <int> highlight-end;
+        /// Fraction of the current segment to highlight, clamped to `0..1`.
+        /// The sweep follows logical reading order across wrapped and bidirectional runs.
+        /// It clips shaped glyphs without reshaping or splitting the text.
+        in property <float> highlight-progress;
+        /// Foreground brush for the highlight. The default is transparent.
+        /// Shared-Parley renderers support this foreground sweep.
+        in property <brush> highlight-color;
         /// The brush used for the text outline.
         /// ```slint "stroke: darkblue;" imageAlt="text stroke" width="300" height="200" needsBackground
         /// Text {
