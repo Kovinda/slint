@@ -684,6 +684,8 @@ pub struct TextSweep {
     pub lift: f32,
     /// The caller supplies the motion envelope independently of sweep progress.
     pub direct_motion: bool,
+    /// Paint transforms (logical x, logical y, scale) indexed by source byte.
+    pub cell_transforms: crate::model::ModelRc<f32>,
     /// Glyph-mask blur radius in logical pixels.
     pub glow: f32,
     /// Independent glow opacity multiplier.

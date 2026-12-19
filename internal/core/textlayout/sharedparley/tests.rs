@@ -96,6 +96,7 @@ fn paint_effects_follow_wrapped_advance_and_preserve_geometry() {
         softness: 8.0,
         lift: 3.0,
         direct_motion: false,
+        cell_transforms: Default::default(),
         glow: 4.0,
         glow_strength: 0.5,
         scale: 1.0,
@@ -130,6 +131,7 @@ fn paint_effects_keep_bidi_direction_and_completed_prefix() {
         softness: 8.0,
         lift: 3.0,
         direct_motion: true,
+        cell_transforms: Default::default(),
         glow: 4.0,
         glow_strength: 1.0,
         scale: 1.0,
@@ -143,6 +145,21 @@ fn paint_effects_keep_bidi_direction_and_completed_prefix() {
     assert!(effects.direct_motion);
     assert_eq!(effects.glow, 6.0);
     assert_eq!(effects.glow_strength, 1.0);
+}
+
+#[test]
+fn cell_geometry_reuses_shaped_runs_until_geometry_changes() {
+    let layout = layout_text("AB e\u{301} العربية 한글");
+    let paragraph = &layout.paragraphs[0];
+    let line = paragraph.layout.lines().next().unwrap();
+    let first = paragraph.paint_geometry_for_line(&line, 0, PhysicalLength::new(0.0))[0].clone();
+    let second = paragraph.paint_geometry_for_line(&line, 0, PhysicalLength::new(0.0))[0].clone();
+    assert!(alloc::rc::Rc::ptr_eq(&first, &second));
+    let shifted = paragraph.paint_geometry_for_line(&line, 0, PhysicalLength::new(5.0))[0].clone();
+    assert!(!alloc::rc::Rc::ptr_eq(&first, &shifted));
+    assert_eq!(first[0].source, shifted[0].source);
+    assert_eq!(first[0].pivot_x, shifted[0].pivot_x);
+    assert!((shifted[0].y - first[0].y - 5.0).abs() < 0.001);
 }
 
 #[test]

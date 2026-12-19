@@ -1207,6 +1207,8 @@ fn build(l: &mut Loader) {
         /// Paint-only vertical displacement of the active range.
         in property <length> highlight-lift;
         in property <bool> highlight-direct-motion;
+        /// Paint transforms indexed by UTF-8 cluster start: dx, dy, scale.
+        in property <[float]> highlight-cell-transforms;
         /// Radius of the lit glyph mask glow. Zero disables glow.
         in property <length> highlight-glow;
         /// Independent glow intensity, clamped to zero through one.

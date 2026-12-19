@@ -8,6 +8,21 @@ use super::layout::ElisionCut;
 use super::selection::{RunCoverage, SelectionSpan, run_coverage};
 use super::shaping::{Brush, TextParagraph};
 use super::*;
+use alloc::rc::Rc;
+
+/// Retained with the broken paragraph. Paint-only updates reuse its geometry.
+#[derive(Default)]
+pub(super) struct PaintGeometryCache {
+    offset: Option<u32>,
+    lines: std::collections::BTreeMap<usize, Vec<Rc<[TextGlyphSource]>>>,
+}
+
+impl PaintGeometryCache {
+    pub(super) fn clear(&mut self) {
+        self.lines.clear();
+        self.offset = None;
+    }
+}
 
 /// Outline drawn around a rectangle filled via [`GlyphRenderer::fill_rectangle`].
 #[derive(Clone)]
@@ -23,7 +38,7 @@ pub trait GlyphRenderer: crate::item_rendering::ItemRenderer {
         false
     }
     /// Associates positioned glyphs with their shaped source clusters for this run.
-    fn set_text_glyph_sources(&mut self, _sources: Vec<TextGlyphSource>) {}
+    fn set_text_glyph_sources(&mut self, _sources: Rc<[TextGlyphSource]>) {}
     /// Installs paint-only text effects. Unsupported backends retain the basic sweep.
     fn set_text_paint_effects(&mut self, _effects: Option<TextPaintEffects>) -> bool {
         false
@@ -112,6 +127,8 @@ pub struct TextGlyphSource {
     pub x: f32,
     pub y: f32,
     pub baseline: f32,
+    pub advance: f32,
+    pub pivot_x: f32,
     pub source: core::ops::Range<usize>,
 }
 
@@ -124,6 +141,8 @@ pub struct TextPaintEffects {
     pub softness: f32,
     pub lift: f32,
     pub direct_motion: bool,
+    pub cell_transforms: crate::model::ModelRc<f32>,
+    pub physical_scale: f32,
     pub glow: f32,
     pub glow_strength: f32,
     pub scale: f32,
@@ -149,6 +168,60 @@ pub(super) fn visible_x_range(item_renderer: &impl GlyphRenderer) -> Range<Physi
 }
 
 impl TextParagraph {
+    pub(super) fn paint_geometry_for_line(
+        &self,
+        line: &parley::layout::Line<'_, Brush>,
+        index: usize,
+        para_y: PhysicalLength,
+    ) -> core::cell::Ref<'_, Vec<Rc<[TextGlyphSource]>>> {
+        {
+            let mut cache = self.paint_geometry.borrow_mut();
+            if cache.offset != Some(para_y.get().to_bits()) {
+                cache.clear();
+                cache.offset = Some(para_y.get().to_bits());
+            }
+            cache.lines.entry(index).or_insert_with(|| {
+                let mut ranges = Self::glyph_source_ranges(line).into_iter();
+                let mut runs = Vec::new();
+                let mut bounds = std::collections::BTreeMap::<usize, (f32, f32)>::new();
+                for item in line.items() {
+                    if let parley::PositionedLayoutItem::GlyphRun(run) = item {
+                        let mut sources = Vec::new();
+                        for (g, range) in run.positioned_glyphs().zip(&mut ranges) {
+                            let source =
+                                (self.range.start + range.start)..(self.range.start + range.end);
+                            let b = bounds.entry(source.start).or_insert((g.x, g.x + g.advance));
+                            b.0 = b.0.min(g.x);
+                            b.1 = b.1.max(g.x + g.advance);
+                            sources.push(TextGlyphSource {
+                                glyph_id: g.id,
+                                x: g.x,
+                                y: g.y + para_y.get(),
+                                baseline: run.baseline() + para_y.get(),
+                                advance: g.advance,
+                                source,
+                                pivot_x: g.x,
+                            });
+                        }
+                        runs.push(sources);
+                    }
+                }
+                runs.into_iter()
+                    .map(|mut sources| {
+                        for g in &mut sources {
+                            if let Some((left, right)) = bounds.get(&g.source.start) {
+                                g.pivot_x = (left + right) * 0.5;
+                            }
+                        }
+                        sources.sort_by_key(|s| (s.glyph_id, s.x.to_bits(), s.y.to_bits()));
+                        Rc::from(sources)
+                    })
+                    .collect()
+            });
+        }
+        core::cell::Ref::map(self.paint_geometry.borrow(), |cache| &cache.lines[&index])
+    }
+
     pub(super) fn glyph_source_ranges(line: &parley::layout::Line<'_, Brush>) -> Vec<Range<usize>> {
         let mut result = Vec::new();
         for run in line.runs() {
@@ -292,35 +365,16 @@ impl TextParagraph {
                 .then(|| layout.line_elision(&line, self.layout.is_rtl(), vertically_truncated))
                 .flatten();
             let mut glyph_index = 0;
-            let source_ranges: Vec<_> = if item_renderer.wants_text_glyph_sources() {
-                Self::glyph_source_ranges(&line)
-            } else {
-                Vec::new()
-            };
-            let mut source_index = 0;
+            let source_runs = item_renderer
+                .wants_text_glyph_sources()
+                .then(|| self.paint_geometry_for_line(&line, index, para_y));
             let mut run_index = 0;
             for item in line.items() {
                 match item {
                     parley::PositionedLayoutItem::GlyphRun(glyph_run) => {
-                        if item_renderer.wants_text_glyph_sources() {
-                            let count = glyph_run.glyphs().count();
-                            let ranges = source_ranges
-                                .get(source_index..source_index + count)
-                                .unwrap_or_default();
-                            source_index += count;
+                        if let Some(sources) = source_runs.as_ref() {
                             item_renderer.set_text_glyph_sources(
-                                glyph_run
-                                    .positioned_glyphs()
-                                    .zip(ranges)
-                                    .map(|(g, range)| TextGlyphSource {
-                                        glyph_id: g.id,
-                                        x: g.x,
-                                        y: g.y + para_y.get(),
-                                        baseline: glyph_run.baseline() + para_y.get(),
-                                        source: (self.range.start + range.start)
-                                            ..(self.range.start + range.end),
-                                    })
-                                    .collect(),
+                                sources.get(run_index).cloned().unwrap_or_default(),
                             );
                         }
                         let this_run = run_index;

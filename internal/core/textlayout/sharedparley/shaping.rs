@@ -302,6 +302,7 @@ pub(super) fn create_text_paragraphs(
                 links,
                 code_ranges,
                 control_characters,
+                paint_geometry: Default::default(),
             }
         };
 
@@ -426,4 +427,5 @@ pub(super) struct TextParagraph {
     pub(super) code_ranges: std::vec::Vec<Range<usize>>,
     /// Ascending byte offsets of the control characters in the paragraph's text.
     pub(super) control_characters: std::vec::Vec<usize>,
+    pub(super) paint_geometry: core::cell::RefCell<super::draw::PaintGeometryCache>,
 }

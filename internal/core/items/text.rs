@@ -70,6 +70,7 @@ pub struct ComplexText {
     pub highlight_softness: Property<LogicalLength>,
     pub highlight_lift: Property<LogicalLength>,
     pub highlight_direct_motion: Property<bool>,
+    pub highlight_cell_transforms: Property<crate::model::ModelRc<f32>>,
     pub highlight_glow: Property<LogicalLength>,
     pub highlight_glow_strength: Property<f32>,
     pub highlight_scale: Property<f32>,
@@ -246,7 +247,12 @@ impl RenderText for ComplexText {
         let start = usize::try_from(self.highlight_start()).ok()?;
         let end = usize::try_from(self.highlight_end()).ok()?;
         let text = self.text();
-        if start > end || end == 0 || text.get(start..end).is_none() {
+        let transforms = self.highlight_cell_transforms();
+        crate::model::Model::model_tracker(&transforms).track_row_count_changes();
+        if start > end
+            || (end == 0 && crate::model::Model::row_count(&transforms) == 0)
+            || text.get(start..end).is_none()
+        {
             return None;
         }
         let progress = self.highlight_progress();
@@ -260,6 +266,7 @@ impl RenderText for ComplexText {
             softness: bounded(self.highlight_softness().get(), 128.0),
             lift: bounded(self.highlight_lift().get(), 16.0),
             direct_motion: self.highlight_direct_motion(),
+            cell_transforms: transforms,
             glow: bounded(self.highlight_glow().get(), 32.0),
             glow_strength: bounded(self.highlight_glow_strength(), 1.0),
             opacity: 1.0 - bounded(self.highlight_fade(), 1.0),

@@ -19,6 +19,7 @@ use i_slint_core::lengths::{
     LogicalBorderRadius, LogicalPoint, LogicalPx, LogicalRect, LogicalSize, LogicalVector,
     PhysicalPx, RectLengths, ScaleFactor, SizeLengths, logical_size_from_api,
 };
+use i_slint_core::model::{Model, ModelExt};
 use i_slint_core::textlayout::sharedparley::{self, GlyphRenderer, fontique};
 use i_slint_core::window::WindowInner;
 use i_slint_core::{Brush, Color, SharedString};
@@ -45,7 +46,7 @@ pub struct SkiaItemRenderer<'a> {
     text_layout_cache: &'a sharedparley::TextLayoutCache,
     box_shadow_cache: &'a SkiaBoxShadowCache,
     text_paint_effects: Option<sharedparley::TextPaintEffects>,
-    text_glyph_sources: Vec<sharedparley::TextGlyphSource>,
+    text_glyph_sources: std::rc::Rc<[sharedparley::TextGlyphSource]>,
     text_blur: f32,
 }
 
@@ -68,7 +69,7 @@ impl<'a> SkiaItemRenderer<'a> {
     ) -> Self {
         Self {
             text_paint_effects: None,
-            text_glyph_sources: Vec::new(),
+            text_glyph_sources: Default::default(),
             text_blur: 0.0,
             canvas,
             scale_factor: ScaleFactor::new(window.scale_factor()),
@@ -1251,15 +1252,14 @@ impl GlyphRenderer for SkiaItemRenderer<'_> {
     fn wants_text_glyph_sources(&self) -> bool {
         self.text_paint_effects.is_some()
     }
-    fn set_text_glyph_sources(&mut self, sources: Vec<sharedparley::TextGlyphSource>) {
+    fn set_text_glyph_sources(&mut self, sources: std::rc::Rc<[sharedparley::TextGlyphSource]>) {
         if self.text_paint_effects.is_some() {
             self.text_glyph_sources = sources;
-            self.text_glyph_sources.sort_by_key(|s| (s.glyph_id, s.x.to_bits(), s.y.to_bits()));
         }
     }
     fn set_text_paint_effects(&mut self, effects: Option<sharedparley::TextPaintEffects>) -> bool {
         if effects.is_none() {
-            self.text_glyph_sources.clear();
+            self.text_glyph_sources = Default::default();
         }
         self.text_paint_effects = effects;
         true
@@ -1397,10 +1397,39 @@ impl GlyphRenderer for SkiaItemRenderer<'_> {
                             .filter(|s| s.active)
                             .find(matches)
                             .or_else(|| effects.spans.iter().find(matches));
+                        // The model is paint-only and indexed by the original shaped
+                        // cluster's byte start (never an interpolated UTF-8 offset).
+                        // Ligature members and combining marks share the same transform.
+                        let cell = source.and_then(|g| {
+                            let model = &effects.cell_transforms;
+                            let index = g.source.start.checked_mul(3)?;
+                            model.model_tracker().track_row_count_changes();
+                            if index.checked_add(2)? >= model.row_count() {
+                                return None;
+                            }
+                            let finite = |i, lo: f32, hi: f32, default| {
+                                model
+                                    .row_data_tracked(i)
+                                    .filter(|v| v.is_finite())
+                                    .map_or(default, |v| v.clamp(lo, hi))
+                            };
+                            let dx = finite(index, -32.0, 32.0, 0.0) * effects.physical_scale;
+                            let dy = finite(index + 1, -32.0, 32.0, 0.0) * effects.physical_scale;
+                            let scale = finite(index + 2, 0.5, 2.0, 1.0);
+                            Some((dx, dy, scale, g.pivot_x))
+                        });
                         let Some(span) = span else {
+                            let (dx, dy, scale, pivot_x) = cell.unwrap_or((0.0, 0.0, 1.0, point.x));
+                            let baseline = source.map_or(point.y, |g| g.baseline);
+                            let position = skia_safe::Point::new(
+                                pivot_x + (point.x - pivot_x) * scale + dx,
+                                baseline + (point.y - baseline) * scale + dy,
+                            );
+                            let mut font = font.clone();
+                            font.set_size(font_size.get() * scale);
                             self.canvas.draw_glyphs_at(
                                 &[*id],
-                                skia_safe::canvas::GlyphPositions::Points(&[*point]),
+                                skia_safe::canvas::GlyphPositions::Points(&[position]),
                                 skia_safe::Point::default(),
                                 &font,
                                 &brush,
@@ -1416,12 +1445,16 @@ impl GlyphRenderer for SkiaItemRenderer<'_> {
                         } else {
                             0.0
                         };
-                        let scale = 1.0 + (effects.scale - 1.0) * phase;
-                        let pivot_x = (span.rect.min_x() + span.rect.max_x()) * 0.5;
+                        let (dx, dy, scale, pivot_x) = cell.unwrap_or((
+                            0.0,
+                            -effects.lift * phase,
+                            1.0 + (effects.scale - 1.0) * phase,
+                            (span.rect.min_x() + span.rect.max_x()) * 0.5,
+                        ));
                         let baseline = source.map_or(point.y, |g| g.baseline);
                         let position = skia_safe::Point::new(
-                            pivot_x + (point.x - pivot_x) * scale,
-                            baseline + (point.y - baseline) * scale - effects.lift * phase,
+                            pivot_x + (point.x - pivot_x) * scale + dx,
+                            baseline + (point.y - baseline) * scale + dy,
                         );
                         let mut font = font.clone();
                         font.set_size(font_size.get() * scale);
@@ -1459,7 +1492,7 @@ impl GlyphRenderer for SkiaItemRenderer<'_> {
                             } else {
                                 span.rect.min_x() + width * span.progress
                             };
-                            let edge = pivot_x + (edge - pivot_x) * scale;
+                            let edge = pivot_x + (edge - pivot_x) * scale + dx;
                             let feather = if span.progress <= 0.0 || span.progress >= 1.0 {
                                 0.5
                             } else {
