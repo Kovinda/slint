@@ -84,6 +84,11 @@ unsafe-single-threaded = ["i-slint-core/unsafe-single-threaded"]
 ## APIs to support screen readers and other assistive technologies.
 accessibility = ["i-slint-backend-selector/accessibility"]
 
+## Enable OS accessibility only in development and test builds.
+## Release builds omit the winit accessibility adapter even when accessibility is enabled.
+## This policy is opt-in; the ordinary accessibility feature retains its behavior.
+accessibility-debug-only = ["accessibility", "i-slint-backend-selector/accessibility-debug-only"]
+
 ## Enable the `SystemTrayIcon` element. On Linux/BSD this pulls in
 ## [`ksni`](https://crates.io/crates/ksni). It is on by default; to drop the
 ## tray dependency, disable default features and re-enable the ones you need
