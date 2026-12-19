@@ -1202,6 +1202,27 @@ fn build(l: &mut Loader) {
         /// Foreground brush for the highlight. The default is transparent.
         /// Shared-Parley renderers support this foreground sweep.
         in property <brush> highlight-color;
+        /// Paint-only feather width. Zero preserves the ordinary sweep.
+        in property <length> highlight-softness;
+        /// Paint-only vertical displacement of the active range.
+        in property <length> highlight-lift;
+        /// Radius of the lit glyph mask glow. Zero disables glow.
+        in property <length> highlight-glow;
+        /// Independent glow intensity, clamped to zero through one.
+        in property <float> highlight-glow-strength;
+        /// Active range scale. Zero means the neutral scale of one.
+        in property <float> highlight-scale;
+        /// Fade of the active shaped range. Zero keeps it fully visible.
+        in property <float> highlight-fade;
+        /// Paint-only glyph blur for depth effects. Zero keeps sharp text.
+        /// Skia supports this effect; other backends retain ordinary text.
+        in property <length> text-blur;
+        /// Viewport origin in text-local coordinates for the glyph alpha mask.
+        in property <length> text-mask-y;
+        /// Positive viewport height enables the mask; zero disables it.
+        in property <length> text-mask-height;
+        /// Glyph fade depth at both viewport edges.
+        in property <length> text-mask-feather;
         /// The brush used for the text outline.
         /// ```slint "stroke: darkblue;" imageAlt="text stroke" width="300" height="200" needsBackground
         /// Text {

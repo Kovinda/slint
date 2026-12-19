@@ -99,6 +99,68 @@ pub(super) fn run_coverage(run_x: &Range<f32>, spans: &[SelectionSpan]) -> RunCo
 }
 
 impl Layout {
+    pub(super) fn paint_effects(
+        &self,
+        sweep: &crate::item_rendering::TextSweep,
+        size: LogicalSize,
+        scale: ScaleFactor,
+    ) -> TextPaintEffects {
+        let all = PhysicalLength::new(f32::NEG_INFINITY)..PhysicalLength::new(f32::INFINITY);
+        let mut spans: Vec<_> = self
+            .selection_geometry(0..sweep.range.start, &all, |x| x)
+            .0
+            .into_iter()
+            .map(|s| TextPaintSpan {
+                source: 0..sweep.range.start,
+                rect: s.background,
+                rtl: false,
+                progress: 1.0,
+                active: false,
+            })
+            .collect();
+        let mut segments = Vec::new();
+        for paragraph in &self.paragraphs {
+            for line in paragraph.layout.lines() {
+                for run in line.runs() {
+                    let range = run.text_range();
+                    let start = sweep.range.start.max(paragraph.range.start + range.start);
+                    let end = sweep.range.end.min(paragraph.range.start + range.end);
+                    if start >= end {
+                        continue;
+                    }
+                    for span in self.selection_geometry(start..end, &all, |x| x).0 {
+                        segments.push((start, end, run.is_rtl(), span));
+                    }
+                }
+            }
+        }
+        segments.sort_by_key(|(start, _, _, span)| (*start, span.paragraph, span.line));
+        let total = segments.iter().map(|(_, _, _, s)| s.background.width()).sum::<f32>();
+        let mut remaining = total * sweep.progress;
+        for (start, end, rtl, span) in segments {
+            let width = span.background.width();
+            spans.push(TextPaintSpan {
+                source: start..end,
+                rect: span.background,
+                rtl,
+                progress: (remaining / width.max(f32::EPSILON)).clamp(0.0, 1.0),
+                active: true,
+            });
+            remaining -= width;
+        }
+        TextPaintEffects {
+            spans,
+            foreground: sweep.foreground.clone(),
+            size,
+            softness: sweep.softness * scale.get(),
+            lift: sweep.lift * scale.get(),
+            glow: sweep.glow * scale.get(),
+            glow_strength: sweep.glow_strength,
+            scale: sweep.scale,
+            opacity: sweep.opacity,
+        }
+    }
+
     pub(super) fn progressive_geometry(
         &self,
         range: Range<usize>,

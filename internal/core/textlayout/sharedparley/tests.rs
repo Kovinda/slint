@@ -3,7 +3,7 @@
 
 // cSpell: ignore bidi
 
-use super::shaping::paragraph_ranges;
+use super::shaping::{TextParagraph, paragraph_ranges};
 use super::*;
 
 fn paragraphs(text: &str) -> Vec<&str> {
@@ -82,6 +82,108 @@ fn progressive_highlight_measures_shaped_advance_without_relayout() {
 }
 
 #[test]
+fn paint_effects_follow_wrapped_advance_and_preserve_geometry() {
+    let text = "office followed by a sustained phrase";
+    let layout = layout_text_with_builder(
+        text,
+        super::shaping::wrap_builder_for_tests(),
+        LayoutOptions { max_width: Some(LogicalLength::new(65.0)), ..Default::default() },
+    );
+    let sweep = |progress| crate::item_rendering::TextSweep {
+        range: 0..text.len(),
+        progress,
+        foreground: Color::from_rgb_u8(255, 255, 255).into(),
+        softness: 8.0,
+        lift: 3.0,
+        glow: 4.0,
+        glow_strength: 0.5,
+        scale: 1.0,
+        opacity: 1.0,
+    };
+    let mut previous = 0.0;
+    let original_height = layout.paragraphs[0].layout.height();
+    for progress in [0.0, 0.25, 0.5, 0.75, 1.0] {
+        let effects = layout.paint_effects(
+            &sweep(progress),
+            LogicalSize::new(65.0, 500.0),
+            ScaleFactor::new(1.0),
+        );
+        assert!(effects.spans.len() > 1);
+        let full: f32 = effects.spans.iter().map(|s| s.rect.width()).sum();
+        let lit: f32 = effects.spans.iter().map(|s| s.rect.width() * s.progress).sum();
+        assert!((lit - full * progress).abs() < 0.01);
+        assert!(lit >= previous);
+        previous = lit;
+        assert_eq!(layout.paragraphs[0].layout.height(), original_height);
+    }
+}
+
+#[test]
+fn paint_effects_keep_bidi_direction_and_completed_prefix() {
+    let text = "prefix العربية suffix";
+    let layout = layout_text(text);
+    let sweep = crate::item_rendering::TextSweep {
+        range: 7..21,
+        progress: 0.5,
+        foreground: Color::from_rgb_u8(255, 255, 255).into(),
+        softness: 8.0,
+        lift: 3.0,
+        glow: 4.0,
+        glow_strength: 1.0,
+        scale: 1.0,
+        opacity: 1.0,
+    };
+    let effects =
+        layout.paint_effects(&sweep, LogicalSize::new(500.0, 100.0), ScaleFactor::new(1.5));
+    assert!(effects.spans.iter().any(|s| s.active && s.rtl));
+    assert!(effects.spans.iter().any(|s| !s.active && s.progress == 1.0));
+    assert_eq!(effects.lift, 4.5);
+    assert_eq!(effects.glow, 6.0);
+    assert_eq!(effects.glow_strength, 1.0);
+}
+
+#[test]
+fn paint_effects_keep_ligature_and_combining_sources_together() {
+    let text = "office café";
+    // Inter doesn't enable the standard fi ligatures in this fixture.
+    // Use the repository's screenshot font, without loading system fonts.
+    let mut context = test_font_context();
+    let data = include_bytes!("../../../../tests/screenshots/fonts/NotoSans-Regular.ttf");
+    let families =
+        context.inner.collection.register_fonts(fontique::Blob::new(Arc::new(data)), None);
+    context.inner.collection.set_generic_families(
+        fontique::GenericFamily::SansSerif,
+        families.iter().map(|(id, _)| *id),
+    );
+    let layout = layout_text_in_context(
+        &mut context,
+        text,
+        &super::shaping::plain_builder_for_tests(),
+        LayoutOptions::default(),
+    );
+    for line in layout.paragraphs[0].layout.lines() {
+        let ranges = TextParagraph::glyph_source_ranges(&line);
+        assert_eq!(
+            ranges.len(),
+            line.runs()
+                .flat_map(|r| r.visual_clusters())
+                .map(|c| c.glyphs().count())
+                .sum::<usize>()
+        );
+        assert!(ranges.iter().all(|r| text.get(r.clone()).is_some()));
+        let accent_start = text.find("é").unwrap();
+        assert!(
+            ranges.iter().any(|r| r.start <= accent_start && r.end >= accent_start + "é".len()),
+            "combining marks must retain their base source identity"
+        );
+        assert!(
+            ranges.iter().any(|r| &text[r.clone()] == "ffi" || &text[r.clone()] == "fi"),
+            "ligature glyphs must retain the full source range, including continuations: {ranges:?}"
+        );
+    }
+}
+
+#[test]
 fn progressive_highlight_wraps_and_keeps_offscreen_progress() {
     let text = "averylongwordthatwrapsacrossseverallines";
     let layout = layout_text_with_builder(
@@ -148,6 +250,65 @@ fn progressive_highlight_validates_utf8_and_empty_ranges() {
     assert_eq!(text.as_ref().sweep().unwrap().progress, 0.0);
     text.highlight_start.set(-1);
     assert!(text.as_ref().sweep().is_none());
+}
+
+#[test]
+fn paint_effects_are_opt_in_and_reject_nonfinite_parameters() {
+    use crate::item_rendering::RenderText;
+    let text = alloc::boxed::Box::pin(crate::items::ComplexText::default());
+    text.text.set("fixture".into());
+    text.highlight_end.set(7);
+    let neutral = text.as_ref().sweep().unwrap();
+    assert_eq!(neutral.opacity, 1.0);
+    assert_eq!(
+        (neutral.softness, neutral.lift, neutral.glow, neutral.glow_strength, neutral.scale),
+        (0.0, 0.0, 0.0, 0.0, 1.0)
+    );
+    text.highlight_softness.set(LogicalLength::new(f32::NAN));
+    text.highlight_lift.set(LogicalLength::new(f32::INFINITY));
+    text.highlight_glow.set(LogicalLength::new(-2.0));
+    text.highlight_glow_strength.set(f32::NAN);
+    text.highlight_scale.set(f32::INFINITY);
+    text.highlight_fade.set(f32::NAN);
+    text.text_blur.set(LogicalLength::new(f32::NAN));
+    let invalid = text.as_ref().sweep().unwrap();
+    assert_eq!(invalid.opacity, 1.0);
+    assert_eq!(
+        (invalid.softness, invalid.lift, invalid.glow, invalid.glow_strength, invalid.scale),
+        (0.0, 0.0, 0.0, 0.0, 1.0)
+    );
+    assert_eq!(text.as_ref().blur_radius().get(), 0.0);
+    text.highlight_glow.set(LogicalLength::new(100000.0));
+    text.text_blur.set(LogicalLength::new(100000.0));
+    assert_eq!(text.as_ref().sweep().unwrap().glow, 32.0);
+    assert_eq!(text.as_ref().blur_radius().get(), 32.0);
+    text.highlight_fade.set(4.0);
+    assert_eq!(text.as_ref().sweep().unwrap().opacity, 0.0);
+}
+
+#[test]
+fn paint_viewport_mask_is_bounded_and_disabled_by_default() {
+    use crate::item_rendering::RenderText;
+    let text = alloc::boxed::Box::pin(crate::items::ComplexText::default());
+    assert!(text.as_ref().viewport_mask().is_none());
+    text.text_mask_height.set(LogicalLength::new(120.0));
+    text.font_size.set(LogicalLength::new(24.0));
+    assert!(
+        text.as_ref().paint_padding().get() >= 24.0,
+        "mask layers must preserve glyph overhang"
+    );
+    text.text_mask_y.set(LogicalLength::new(-20.0));
+    text.text_mask_feather.set(LogicalLength::new(12.0));
+    let mask = text.as_ref().viewport_mask().unwrap();
+    assert_eq!((mask.y, mask.height, mask.feather), (-20.0, 120.0, 12.0));
+    text.text_mask_feather.set(LogicalLength::new(1000.0));
+    assert_eq!(text.as_ref().viewport_mask().unwrap().feather, 60.0);
+    text.text_mask_height.set(LogicalLength::new(f32::INFINITY));
+    assert!(text.as_ref().viewport_mask().is_none());
+    text.text_mask_height.set(LogicalLength::new(20000.0));
+    assert_eq!(text.as_ref().viewport_mask().unwrap().height, 16384.0);
+    text.text_mask_y.set(LogicalLength::new(f32::NAN));
+    assert!(text.as_ref().viewport_mask().is_none());
 }
 
 fn visual_line_count(text: &str) -> usize {

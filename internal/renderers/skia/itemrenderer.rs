@@ -44,6 +44,9 @@ pub struct SkiaItemRenderer<'a> {
     path_cache: &'a ItemCache<Option<(Vector2D<f32, PhysicalPx>, skia_safe::Path)>>,
     text_layout_cache: &'a sharedparley::TextLayoutCache,
     box_shadow_cache: &'a SkiaBoxShadowCache,
+    text_paint_effects: Option<sharedparley::TextPaintEffects>,
+    text_glyph_sources: Vec<sharedparley::TextGlyphSource>,
+    text_blur: f32,
 }
 
 impl<'a> SkiaItemRenderer<'a> {
@@ -64,6 +67,9 @@ impl<'a> SkiaItemRenderer<'a> {
         box_shadow_cache: &'a SkiaBoxShadowCache,
     ) -> Self {
         Self {
+            text_paint_effects: None,
+            text_glyph_sources: Vec::new(),
+            text_blur: 0.0,
             canvas,
             scale_factor: ScaleFactor::new(window.scale_factor()),
             window,
@@ -737,7 +743,52 @@ impl ItemRenderer for SkiaItemRenderer<'_> {
             vertical,
         );
         let restore = self.save_canvas_and_pixel_align_origin(anchor);
+        self.text_blur = (text.blur_radius() * self.scale_factor).get();
+        let text_mask = text.viewport_mask().and_then(|mask| {
+            let colors: [skia_safe::Color4f; 4] = [
+                skia_safe::Color::TRANSPARENT.into(),
+                skia_safe::Color::WHITE.into(),
+                skia_safe::Color::WHITE.into(),
+                skia_safe::Color::TRANSPARENT.into(),
+            ];
+            let feather = (mask.feather / mask.height).clamp(f32::EPSILON, 0.5 - f32::EPSILON);
+            let positions = [0.0, feather, 1.0 - feather, 1.0];
+            let stops =
+                skia_safe::gradient::Colors::new(&colors, Some(&positions), TileMode::Clamp, None);
+            let gradient = skia_safe::gradient::Gradient::new(
+                stops,
+                skia_safe::gradient::Interpolation::default(),
+            );
+            let y = mask.y * self.scale_factor.get();
+            let height = mask.height * self.scale_factor.get();
+            skia_safe::gradient::shaders::linear_gradient(
+                (skia_safe::Point::new(0.0, y), skia_safe::Point::new(0.0, y + height)),
+                &gradient,
+                None,
+            )
+        });
+        if text_mask.is_some() {
+            let padding = text.paint_padding().get() * self.scale_factor.get();
+            let bounds = skia_safe::Rect::new(
+                -padding,
+                -padding,
+                size.width * self.scale_factor.get() + padding,
+                size.height * self.scale_factor.get() + padding,
+            );
+            self.canvas.save();
+            self.canvas.clip_rect(bounds, None, false);
+            self.canvas.save_layer_alpha_f(Some(bounds), 1.0);
+        }
         sharedparley::draw_text(self, text, Some(self_rc), size, Some(self.text_layout_cache));
+        if let Some(mask) = text_mask {
+            // Apply the viewport mask once to the composed base, reveal and glow.
+            let mut paint = skia_safe::Paint::default();
+            paint.set_shader(mask).set_blend_mode(skia_safe::BlendMode::DstIn);
+            self.canvas.draw_paint(&paint);
+            self.canvas.restore();
+            self.canvas.restore();
+        }
+        self.text_blur = 0.0;
         if restore {
             self.canvas.restore();
         }
@@ -1197,6 +1248,22 @@ impl<'a> LayerRenderer<'a> for SkiaItemRenderer<'a> {
 }
 
 impl GlyphRenderer for SkiaItemRenderer<'_> {
+    fn wants_text_glyph_sources(&self) -> bool {
+        self.text_paint_effects.is_some()
+    }
+    fn set_text_glyph_sources(&mut self, sources: Vec<sharedparley::TextGlyphSource>) {
+        if self.text_paint_effects.is_some() {
+            self.text_glyph_sources = sources;
+            self.text_glyph_sources.sort_by_key(|s| (s.glyph_id, s.x.to_bits(), s.y.to_bits()));
+        }
+    }
+    fn set_text_paint_effects(&mut self, effects: Option<sharedparley::TextPaintEffects>) -> bool {
+        if effects.is_none() {
+            self.text_glyph_sources.clear();
+        }
+        self.text_paint_effects = effects;
+        true
+    }
     type PlatformBrush = skia_safe::Paint;
 
     fn platform_text_fill_brush(
@@ -1292,6 +1359,171 @@ impl GlyphRenderer for SkiaItemRenderer<'_> {
             .map(|g| (g.id as skia_safe::GlyphId, skia_safe::Point::new(g.x, g.y + y_offset.get())))
             .unzip();
 
+        let mut brush = brush;
+        if self.text_blur > 0.0 {
+            brush.set_mask_filter(skia_safe::MaskFilter::blur(
+                skia_safe::BlurStyle::Normal,
+                self.text_blur,
+                None,
+            ));
+        }
+        if let Some(effects) = &self.text_paint_effects {
+            let foreground =
+                self.platform_text_fill_brush(effects.foreground.clone(), effects.size);
+            // Paint effects don't change the shaped positions or the layout cache.
+            if let Some(foreground) = foreground {
+                let effects = self.text_paint_effects.as_ref();
+                if let Some(effects) = effects {
+                    for (id, point) in glyph_ids.iter().zip(&glyph_positions) {
+                        let key = (u32::from(*id), point.x.to_bits(), point.y.to_bits());
+                        let source = self
+                            .text_glyph_sources
+                            .binary_search_by_key(&key, |s| {
+                                (s.glyph_id, s.x.to_bits(), s.y.to_bits())
+                            })
+                            .ok()
+                            .and_then(|index| self.text_glyph_sources.get(index));
+                        let matches = |s: &&sharedparley::TextPaintSpan| {
+                            source.is_some_and(|g| {
+                                g.baseline >= s.rect.min_y()
+                                    && g.baseline <= s.rect.max_y()
+                                    && g.source.start < s.source.end
+                                    && g.source.end > s.source.start
+                            })
+                        };
+                        let span = effects
+                            .spans
+                            .iter()
+                            .filter(|s| s.active)
+                            .find(matches)
+                            .or_else(|| effects.spans.iter().find(matches));
+                        let Some(span) = span else {
+                            self.canvas.draw_glyphs_at(
+                                &[*id],
+                                skia_safe::canvas::GlyphPositions::Points(&[*point]),
+                                skia_safe::Point::default(),
+                                &font,
+                                &brush,
+                            );
+                            continue;
+                        };
+                        let phase = if span.active {
+                            (span.progress * std::f32::consts::PI).sin().max(0.0)
+                        } else {
+                            0.0
+                        };
+                        let scale = 1.0 + (effects.scale - 1.0) * phase;
+                        let pivot_x = (span.rect.min_x() + span.rect.max_x()) * 0.5;
+                        let baseline = source.map_or(point.y, |g| g.baseline);
+                        let position = skia_safe::Point::new(
+                            pivot_x + (point.x - pivot_x) * scale,
+                            baseline + (point.y - baseline) * scale - effects.lift * phase,
+                        );
+                        let mut font = font.clone();
+                        font.set_size(font_size.get() * scale);
+                        let opacity = if span.active { effects.opacity } else { 1.0 };
+                        let mut dim = brush.clone();
+                        dim.set_alpha_f(dim.alpha_f() * opacity);
+                        self.canvas.draw_glyphs_at(
+                            &[*id],
+                            skia_safe::canvas::GlyphPositions::Points(&[position]),
+                            skia_safe::Point::default(),
+                            &font,
+                            &dim,
+                        );
+                        if span.progress <= 0.0
+                            && !source.is_some_and(|s| s.source.start < span.source.start)
+                        {
+                            continue;
+                        }
+                        let mut lit = foreground.clone();
+                        lit.set_alpha_f(lit.alpha_f() * opacity);
+                        if self.text_blur > 0.0 {
+                            lit.set_mask_filter(skia_safe::MaskFilter::blur(
+                                skia_safe::BlurStyle::Normal,
+                                self.text_blur,
+                                None,
+                            ));
+                        }
+                        if span.active
+                            && (span.progress < 1.0
+                                || source.is_some_and(|s| s.source.end > span.source.end))
+                        {
+                            let width = span.rect.width();
+                            let edge = if span.rtl {
+                                span.rect.max_x() - width * span.progress
+                            } else {
+                                span.rect.min_x() + width * span.progress
+                            };
+                            let edge = pivot_x + (edge - pivot_x) * scale;
+                            let feather = if span.progress <= 0.0 || span.progress >= 1.0 {
+                                0.5
+                            } else {
+                                effects.softness.max(0.5)
+                            };
+                            let feather = feather * scale;
+                            let (a, b) = if span.rtl {
+                                (edge + feather * 0.5, edge - feather * 0.5)
+                            } else {
+                                (edge - feather * 0.5, edge + feather * 0.5)
+                            };
+                            let colors: [skia_safe::Color4f; 2] = [
+                                skia_safe::Color::WHITE.into(),
+                                skia_safe::Color::TRANSPARENT.into(),
+                            ];
+                            let stops = skia_safe::gradient::Colors::new_evenly_spaced(
+                                &colors,
+                                TileMode::Clamp,
+                                None,
+                            );
+                            let gradient = skia_safe::gradient::Gradient::new(
+                                stops,
+                                skia_safe::gradient::Interpolation::default(),
+                            );
+                            let mask = skia_safe::gradient::shaders::linear_gradient(
+                                (skia_safe::Point::new(a, 0.0), skia_safe::Point::new(b, 0.0)),
+                                &gradient,
+                                None,
+                            );
+                            if let Some(mask) = mask {
+                                let ink = foreground.shader().unwrap_or_else(|| {
+                                    skia_safe::shaders::color(foreground.color().with_a(255))
+                                });
+                                lit.set_shader(skia_safe::shaders::blend(
+                                    skia_safe::BlendMode::DstIn,
+                                    ink,
+                                    mask,
+                                ));
+                            }
+                        }
+                        if effects.glow > 0.0 && effects.glow_strength > 0.0 {
+                            let mut glow = lit.clone();
+                            glow.set_mask_filter(skia_safe::MaskFilter::blur(
+                                skia_safe::BlurStyle::Normal,
+                                effects.glow,
+                                None,
+                            ));
+                            glow.set_alpha_f(glow.alpha_f() * effects.glow_strength);
+                            self.canvas.draw_glyphs_at(
+                                &[*id],
+                                skia_safe::canvas::GlyphPositions::Points(&[position]),
+                                skia_safe::Point::default(),
+                                &font,
+                                &glow,
+                            );
+                        }
+                        self.canvas.draw_glyphs_at(
+                            &[*id],
+                            skia_safe::canvas::GlyphPositions::Points(&[position]),
+                            skia_safe::Point::default(),
+                            &font,
+                            &lit,
+                        );
+                    }
+                    return;
+                }
+            }
+        }
         self.canvas.draw_glyphs_at(
             &glyph_ids,
             skia_safe::canvas::GlyphPositions::Points(&glyph_positions),

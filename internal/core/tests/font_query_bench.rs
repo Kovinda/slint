@@ -71,6 +71,101 @@ slint::slint! {
             }
         }
     }
+    export component PaintEffectsBench inherits Window {
+        in property <float> progress;
+        in property <float> text-size: 24;
+        in property <color> ink: blue;
+        in property <length> viewport-height: 0px;
+        in property <string> caption: "office and a wrapped sustained phrase";
+        Text {
+            text: root.caption;
+            wrap: word-wrap;
+            font-size: root.text-size * 1px;
+            highlight-end: 36;
+            highlight-progress: root.progress;
+            highlight-color: root.ink;
+            highlight-softness: 12px;
+            highlight-lift: 3px;
+            highlight-glow: 4px;
+            highlight-glow-strength: 0.6;
+            text-mask-height: root.viewport-height;
+            text-mask-feather: 12px;
+        }
+    }
+}
+
+#[cfg(feature = "testing")]
+#[test]
+fn paint_progress_reuses_shaping_and_line_break_cache() {
+    use i_slint_core::renderer::RendererSealed;
+    slint::platform::set_platform(Box::new(TestPlatform)).ok();
+    i_slint_backend_testing::configure_test_fonts();
+    let window = WINDOW.with(|w| w.clone());
+    window.set_size(slint::PhysicalSize::new(400, 120));
+    let ui = PaintEffectsBench::new().unwrap();
+    ui.show().unwrap();
+    let mut counts = Vec::new();
+    for progress in [0.0, 0.25, 0.5, 0.75, 1.0] {
+        ui.set_progress(progress);
+        window.draw_if_needed(|renderer| {
+            let mut pixels = vec![Pixel(false); 400 * 120];
+            renderer.render(&mut pixels, 400);
+            let cache = renderer.text_layout_cache().unwrap();
+            counts.push((cache.cache_miss_count(), cache.layout_miss_count()));
+        });
+    }
+    assert!(counts.len() >= 4, "progress must invalidate painting");
+    assert!(counts[0].0 > 0, "instrumentation must observe initial shaping");
+    assert!(
+        counts.iter().all(|count| *count == counts[0]),
+        "paint-only progress must not reshape or break lines"
+    );
+    ui.set_ink(slint::Color::from_rgb_u8(255, 0, 0));
+    window.draw_if_needed(|renderer| {
+        let mut pixels = vec![Pixel(false); 400 * 120];
+        renderer.render(&mut pixels, 400);
+        assert_eq!(
+            renderer.text_layout_cache().unwrap().cache_miss_count(),
+            counts[0].0,
+            "paint color must not invalidate shaping"
+        );
+    });
+    ui.set_text_size(30.0);
+    let mut font_misses = 0;
+    window.draw_if_needed(|renderer| {
+        let mut pixels = vec![Pixel(false); 400 * 120];
+        renderer.render(&mut pixels, 400);
+        font_misses = renderer.text_layout_cache().unwrap().cache_miss_count();
+        assert!(font_misses > counts[0].0, "font style must invalidate shaping");
+    });
+    ui.window()
+        .dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: 1.5 });
+    window.set_size(slint::PhysicalSize::new(400, 120));
+    let mut dpi_misses = 0;
+    window.draw_if_needed(|renderer| {
+        let mut pixels = vec![Pixel(false); 400 * 120];
+        renderer.render(&mut pixels, 400);
+        dpi_misses = renderer.text_layout_cache().unwrap().cache_miss_count();
+        assert!(dpi_misses > font_misses, "DPI changes must invalidate the shaped cache");
+    });
+    ui.set_caption("changed words must invalidate the shaped cache".into());
+    let mut text_misses = 0;
+    window.draw_if_needed(|renderer| {
+        let mut pixels = vec![Pixel(false); 400 * 120];
+        renderer.render(&mut pixels, 400);
+        text_misses = renderer.text_layout_cache().unwrap().cache_miss_count();
+        assert!(text_misses > dpi_misses);
+    });
+    ui.set_viewport_height(80.0);
+    window.draw_if_needed(|renderer| {
+        let mut pixels = vec![Pixel(false); 400 * 120];
+        renderer.render(&mut pixels, 400);
+        assert_eq!(
+            renderer.text_layout_cache().unwrap().cache_miss_count(),
+            text_misses,
+            "viewport mask changes must remain paint-only"
+        );
+    });
 }
 
 fn render(renderer: &SoftwareRenderer) {

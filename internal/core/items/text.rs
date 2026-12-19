@@ -67,6 +67,16 @@ pub struct ComplexText {
     pub highlight_end: Property<i32>,
     pub highlight_progress: Property<f32>,
     pub highlight_color: Property<Brush>,
+    pub highlight_softness: Property<LogicalLength>,
+    pub highlight_lift: Property<LogicalLength>,
+    pub highlight_glow: Property<LogicalLength>,
+    pub highlight_glow_strength: Property<f32>,
+    pub highlight_scale: Property<f32>,
+    pub highlight_fade: Property<f32>,
+    pub text_blur: Property<LogicalLength>,
+    pub text_mask_y: Property<LogicalLength>,
+    pub text_mask_height: Property<LogicalLength>,
+    pub text_mask_feather: Property<LogicalLength>,
     pub cached_rendering_data: CachedRenderingData,
 }
 
@@ -155,7 +165,8 @@ impl Item for ComplexText {
         _self_rc: &ItemRc,
         geometry: LogicalRect,
     ) -> LogicalRect {
-        geometry
+        let padding = self.paint_padding().get();
+        geometry.inflate(padding, padding)
     }
 
     fn clips_children(self: core::pin::Pin<&Self>) -> bool {
@@ -201,6 +212,35 @@ impl RenderString for ComplexText {
 }
 
 impl RenderText for ComplexText {
+    fn glyph_overhang(self: Pin<&Self>) -> LogicalLength {
+        let size = self.font_size().get();
+        let height = self.height().get();
+        LogicalLength::new(if size.is_finite() && size > 0.0 {
+            size
+        } else if height.is_finite() {
+            height.max(0.0)
+        } else {
+            0.0
+        })
+    }
+    fn viewport_mask(self: Pin<&Self>) -> Option<crate::item_rendering::TextViewportMask> {
+        let height = self.text_mask_height().get();
+        let y = self.text_mask_y().get();
+        let feather = self.text_mask_feather().get();
+        if !height.is_finite() || height <= 0.0 || !y.is_finite() || !feather.is_finite() {
+            return None;
+        }
+        let height = height.clamp(1.0, 16384.0);
+        Some(crate::item_rendering::TextViewportMask {
+            y: y.clamp(-65536.0, 65536.0),
+            height,
+            feather: feather.clamp(0.0, height * 0.5),
+        })
+    }
+    fn blur_radius(self: Pin<&Self>) -> LogicalLength {
+        let value = self.text_blur().get();
+        LogicalLength::new(if value.is_finite() { value.clamp(0.0, 32.0) } else { 0.0 })
+    }
     fn sweep(self: Pin<&Self>) -> Option<crate::item_rendering::TextSweep> {
         let start = usize::try_from(self.highlight_start()).ok()?;
         let end = usize::try_from(self.highlight_end()).ok()?;
@@ -209,10 +249,23 @@ impl RenderText for ComplexText {
             return None;
         }
         let progress = self.highlight_progress();
+        let bounded = |value: f32, max: f32| {
+            if value.is_finite() { value.clamp(0.0, max) } else { 0.0 }
+        };
         Some(crate::item_rendering::TextSweep {
             range: start..end,
             progress: if progress.is_finite() { progress.clamp(0.0, 1.0) } else { 0.0 },
             foreground: self.highlight_color(),
+            softness: bounded(self.highlight_softness().get(), 128.0),
+            lift: bounded(self.highlight_lift().get(), 16.0),
+            glow: bounded(self.highlight_glow().get(), 32.0),
+            glow_strength: bounded(self.highlight_glow_strength(), 1.0),
+            opacity: 1.0 - bounded(self.highlight_fade(), 1.0),
+            scale: if self.highlight_scale().is_finite() && self.highlight_scale() > 0.0 {
+                self.highlight_scale().clamp(0.5, 2.0)
+            } else {
+                1.0
+            },
         })
     }
     fn target_size(self: Pin<&Self>) -> LogicalSize {

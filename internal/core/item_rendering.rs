@@ -633,6 +633,40 @@ pub trait RenderText: RenderString {
     fn sweep(self: Pin<&Self>) -> Option<TextSweep> {
         None
     }
+    /// Optional glyph blur, in logical pixels. Unsupported renderers keep sharp text.
+    fn blur_radius(self: Pin<&Self>) -> LogicalLength {
+        LogicalLength::new(0.0)
+    }
+    /// Optional viewport alpha mask, relative to this text item's origin.
+    fn viewport_mask(self: Pin<&Self>) -> Option<TextViewportMask> {
+        None
+    }
+    /// Conservative glyph overhang used by bounded mask layers.
+    fn glyph_overhang(self: Pin<&Self>) -> LogicalLength {
+        LogicalLength::new(0.0)
+    }
+    /// Paint overhang for glyph filters and transforms, without changing layout.
+    fn paint_padding(self: Pin<&Self>) -> LogicalLength {
+        let blur = self.blur_radius().get() * 3.0;
+        let extra = self.sweep().map_or(0.0, |effect| {
+            let glow = if effect.glow_strength > 0.0 { effect.glow * 3.0 } else { 0.0 };
+            let size = self.target_size();
+            glow + effect.lift + (effect.scale - 1.0).abs() * size.width.max(size.height)
+        });
+        let ink = if self.viewport_mask().is_some() { self.glyph_overhang().get() } else { 0.0 };
+        LogicalLength::new(blur + extra + ink)
+    }
+}
+
+/// Paint-only vertical glyph mask shared by text items in a viewport.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextViewportMask {
+    /// Viewport origin relative to the text item, in logical pixels.
+    pub y: f32,
+    /// Positive viewport height, in logical pixels.
+    pub height: f32,
+    /// Fade depth at both edges, in logical pixels.
+    pub feather: f32,
 }
 
 /// A foreground sweep over shaped glyphs, without changing text layout.
@@ -644,6 +678,18 @@ pub struct TextSweep {
     pub progress: f32,
     /// Foreground used for the highlighted glyphs.
     pub foreground: Brush,
+    /// Optional paint-only effects. Zero values preserve ordinary highlighting.
+    pub softness: f32,
+    /// Maximum vertical displacement in logical pixels.
+    pub lift: f32,
+    /// Glyph-mask blur radius in logical pixels.
+    pub glow: f32,
+    /// Independent glow opacity multiplier.
+    pub glow_strength: f32,
+    /// Active range scale about its baseline.
+    pub scale: f32,
+    /// Opacity of the active cluster group.
+    pub opacity: f32,
 }
 
 /// A stretch of a text item's text drawn as selected.

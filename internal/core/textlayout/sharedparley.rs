@@ -146,7 +146,7 @@ mod shaping;
 mod tests;
 
 pub use cache::TextLayoutCache;
-pub use draw::{GlyphRenderer, RectangleBorder};
+pub use draw::{GlyphRenderer, RectangleBorder, TextGlyphSource, TextPaintEffects, TextPaintSpan};
 
 use cache::cached_paragraphs;
 use layout::{Layout, LayoutOptions, layout};
@@ -283,7 +283,8 @@ pub fn draw_text(
                 item_renderer.save_state();
 
                 item_renderer.combine_clip(
-                    LogicalRect::new(LogicalPoint::default(), size),
+                    LogicalRect::new(LogicalPoint::default(), size)
+                        .inflate(text.paint_padding().get(), text.paint_padding().get()),
                     LogicalBorderRadius::zero(),
                 )
             } else {
@@ -292,6 +293,19 @@ pub fn draw_text(
 
             if render {
                 let mut selection_spans = SelectionSpans::default();
+                let advanced = text_selection.is_none()
+                    && text_sweep.as_ref().is_some_and(|sweep| {
+                        (sweep.softness > 0.0
+                            || sweep.lift > 0.0
+                            || (sweep.glow > 0.0 && sweep.glow_strength > 0.0)
+                            || sweep.scale != 1.0
+                            || sweep.opacity < 1.0)
+                            && item_renderer.set_text_paint_effects(Some(layout.paint_effects(
+                                sweep,
+                                size,
+                                scale_factor,
+                            )))
+                    });
                 let selection = if let Some(selection) = text_selection {
                     draw_selection_background(
                         item_renderer,
@@ -301,7 +315,7 @@ pub fn draw_text(
                         selection.foreground,
                         &mut selection_spans,
                     )
-                } else if let Some(sweep) = text_sweep {
+                } else if let Some(sweep) = text_sweep.filter(|_| !advanced) {
                     selection_spans = layout.progressive_geometry(
                         sweep.range,
                         sweep.progress,
@@ -321,6 +335,9 @@ pub fn draw_text(
                     text_color,
                     selection.as_ref(),
                 );
+                if advanced {
+                    item_renderer.set_text_paint_effects(None);
+                }
             }
 
             if text_overflow == TextOverflow::Clip || clip_overflowing_first_line {

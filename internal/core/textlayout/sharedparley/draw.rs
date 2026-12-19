@@ -19,6 +19,15 @@ pub struct RectangleBorder<Brush> {
 /// Trait used for drawing text and text input elements with parley, where parley does the
 /// shaping and positioning, and the renderer is responsible for drawing just the glyphs.
 pub trait GlyphRenderer: crate::item_rendering::ItemRenderer {
+    fn wants_text_glyph_sources(&self) -> bool {
+        false
+    }
+    /// Associates positioned glyphs with their shaped source clusters for this run.
+    fn set_text_glyph_sources(&mut self, _sources: Vec<TextGlyphSource>) {}
+    /// Installs paint-only text effects. Unsupported backends retain the basic sweep.
+    fn set_text_paint_effects(&mut self, _effects: Option<TextPaintEffects>) -> bool {
+        false
+    }
     /// A renderer-specific type for a brush used for fill and stroke of glyphs.
     type PlatformBrush: Clone;
 
@@ -86,6 +95,40 @@ pub trait GlyphRenderer: crate::item_rendering::ItemRenderer {
     );
 }
 
+/// A directional piece of a shaped text range in physical item coordinates.
+#[derive(Clone)]
+pub struct TextPaintSpan {
+    pub source: core::ops::Range<usize>,
+    pub rect: PhysicalRect,
+    pub rtl: bool,
+    pub progress: f32,
+    pub active: bool,
+}
+
+/// Source identity survives directional reordering and mark positioning.
+#[derive(Clone)]
+pub struct TextGlyphSource {
+    pub glyph_id: u32,
+    pub x: f32,
+    pub y: f32,
+    pub baseline: f32,
+    pub source: core::ops::Range<usize>,
+}
+
+/// Paint data resolved after shaping and line breaking, never a layout input.
+#[derive(Clone)]
+pub struct TextPaintEffects {
+    pub spans: Vec<TextPaintSpan>,
+    pub foreground: crate::Brush,
+    pub size: LogicalSize,
+    pub softness: f32,
+    pub lift: f32,
+    pub glow: f32,
+    pub glow_strength: f32,
+    pub scale: f32,
+    pub opacity: f32,
+}
+
 /// The vertical extent the renderer clip lets anything be drawn in, as a physical y range in the
 /// current item's coordinates. A conservative superset of what is visible -- see
 /// [`crate::item_rendering::ItemRenderer::get_current_clip`] -- so it is a safe bound for
@@ -105,6 +148,36 @@ pub(super) fn visible_x_range(item_renderer: &impl GlyphRenderer) -> Range<Physi
 }
 
 impl TextParagraph {
+    pub(super) fn glyph_source_ranges(line: &parley::layout::Line<'_, Brush>) -> Vec<Range<usize>> {
+        let mut result = Vec::new();
+        for run in line.runs() {
+            let clusters: Vec<_> = run.visual_clusters().collect();
+            let mut logical: Vec<_> = clusters.iter().collect();
+            logical.sort_by_key(|c| c.text_range().start);
+            let mut groups: Vec<Range<usize>> = Vec::new();
+            for cluster in logical {
+                let range = cluster.text_range();
+                if cluster.is_ligature_continuation() {
+                    if let Some(group) = groups.last_mut() {
+                        group.end = range.end;
+                    }
+                } else {
+                    groups.push(range);
+                }
+            }
+            for cluster in clusters {
+                let start = cluster.text_range().start;
+                let group = groups
+                    .partition_point(|r| r.start <= start)
+                    .checked_sub(1)
+                    .and_then(|i| groups.get(i))
+                    .cloned()
+                    .unwrap_or_else(|| cluster.text_range());
+                result.extend(cluster.glyphs().map(|_| group.clone()));
+            }
+        }
+        result
+    }
     /// Returns whether each glyph of `line` belongs to a control character, in the order its
     /// glyph runs yield them, or an empty vector when the line has no control character.
     /// Fonts have no glyph for control characters, so drawing them shows the missing-glyph box.
@@ -218,10 +291,37 @@ impl TextParagraph {
                 .then(|| layout.line_elision(&line, self.layout.is_rtl(), vertically_truncated))
                 .flatten();
             let mut glyph_index = 0;
+            let source_ranges: Vec<_> = if item_renderer.wants_text_glyph_sources() {
+                Self::glyph_source_ranges(&line)
+            } else {
+                Vec::new()
+            };
+            let mut source_index = 0;
             let mut run_index = 0;
             for item in line.items() {
                 match item {
                     parley::PositionedLayoutItem::GlyphRun(glyph_run) => {
+                        if item_renderer.wants_text_glyph_sources() {
+                            let count = glyph_run.glyphs().count();
+                            let ranges = source_ranges
+                                .get(source_index..source_index + count)
+                                .unwrap_or_default();
+                            source_index += count;
+                            item_renderer.set_text_glyph_sources(
+                                glyph_run
+                                    .positioned_glyphs()
+                                    .zip(ranges)
+                                    .map(|(g, range)| TextGlyphSource {
+                                        glyph_id: g.id,
+                                        x: g.x,
+                                        y: g.y + para_y.get(),
+                                        baseline: glyph_run.baseline() + para_y.get(),
+                                        source: (self.range.start + range.start)
+                                            ..(self.range.start + range.end),
+                                    })
+                                    .collect(),
+                            );
+                        }
                         let this_run = run_index;
                         run_index += 1;
                         let run_control_glyphs: &[bool] = if control_glyphs.is_empty() {
