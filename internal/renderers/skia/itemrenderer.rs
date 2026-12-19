@@ -1400,24 +1400,62 @@ impl GlyphRenderer for SkiaItemRenderer<'_> {
                         // The model is paint-only and indexed by the original shaped
                         // cluster's byte start (never an interpolated UTF-8 offset).
                         // Ligature members and combining marks share the same transform.
-                        let cell = source.and_then(|g| {
-                            let model = &effects.cell_transforms;
-                            let index = g.source.start.checked_mul(3)?;
-                            model.model_tracker().track_row_count_changes();
-                            if index.checked_add(2)? >= model.row_count() {
-                                return None;
-                            }
-                            let finite = |i, lo: f32, hi: f32, default| {
-                                model
-                                    .row_data_tracked(i)
-                                    .filter(|v| v.is_finite())
-                                    .map_or(default, |v| v.clamp(lo, hi))
-                            };
-                            let dx = finite(index, -32.0, 32.0, 0.0) * effects.physical_scale;
-                            let dy = finite(index + 1, -32.0, 32.0, 0.0) * effects.physical_scale;
-                            let scale = finite(index + 2, 0.5, 2.0, 1.0);
-                            Some((dx, dy, scale, g.pivot_x))
-                        });
+                        let cell = source
+                            .and_then(|g| {
+                                let model = &effects.cell_transforms;
+                                let index = g.source.start.checked_mul(3)?;
+                                model.model_tracker().track_row_count_changes();
+                                if index.checked_add(2)? >= model.row_count() {
+                                    return None;
+                                }
+                                let finite = |i, lo: f32, hi: f32, default| {
+                                    model
+                                        .row_data_tracked(i)
+                                        .filter(|v| v.is_finite())
+                                        .map_or(default, |v| v.clamp(lo, hi))
+                                };
+                                let dx = finite(index, -32.0, 32.0, 0.0) * effects.physical_scale;
+                                let dy =
+                                    finite(index + 1, -32.0, 32.0, 0.0) * effects.physical_scale;
+                                let scale = finite(index + 2, 0.5, 2.0, 1.0);
+                                Some((dx, dy, scale, g.pivot_x))
+                            })
+                            .or_else(|| {
+                                let g = source?;
+                                let (motion, wait, strength) = effects.flow_motion.as_ref()?;
+                                let smooth = |value: f32| {
+                                    let t = value.clamp(0.0, 1.0);
+                                    t * t * (3.0 - 2.0 * t)
+                                };
+                                let (rise, swell) = match span {
+                                    Some(s) if s.active => {
+                                        let position = if s.rtl {
+                                            s.rect.max_x() - g.pivot_x
+                                        } else {
+                                            g.pivot_x - s.rect.min_x()
+                                        };
+                                        let front = s.rect.width() * s.progress - position;
+                                        let advance = g.advance.abs().max(font_size.get() * 0.25);
+                                        let local = front / advance;
+                                        let cell_rise = if s.progress >= 1.0 {
+                                            1.0
+                                        } else {
+                                            smooth((local + 1.0) / 2.5)
+                                        };
+                                        let rise =
+                                            0.45 * smooth(s.progress / 0.85) + 0.55 * cell_rise;
+                                        (rise, (effects.scale - 1.0) * smooth((local + 0.85) / 1.4))
+                                    }
+                                    Some(_) => (1.0, 0.0),
+                                    None => (0.0, 0.0),
+                                };
+                                let y = (wait * (1.0 - rise)
+                                    - 2.5 * (swell / 0.075).clamp(0.0, 1.0))
+                                    * strength;
+                                let (dy, scale) =
+                                    motion.sample(g.source.start, y, swell * strength);
+                                Some((0.0, dy * effects.physical_scale, 1.0 + scale, g.pivot_x))
+                            });
                         let Some(span) = span else {
                             let (dx, dy, scale, pivot_x) = cell.unwrap_or((0.0, 0.0, 1.0, point.x));
                             let baseline = source.map_or(point.y, |g| g.baseline);

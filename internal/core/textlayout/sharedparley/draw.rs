@@ -143,6 +143,7 @@ pub struct TextPaintEffects {
     pub direct_motion: bool,
     pub cell_transforms: crate::model::ModelRc<f32>,
     pub physical_scale: f32,
+    pub flow_motion: Option<(crate::item_rendering::TextMotion, f32, f32)>,
     pub glow: f32,
     pub glow_strength: f32,
     pub scale: f32,

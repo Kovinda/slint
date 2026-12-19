@@ -300,6 +300,7 @@ pub fn draw_text(
                             || (sweep.glow > 0.0 && sweep.glow_strength > 0.0)
                             || sweep.scale != 1.0
                             || crate::model::Model::row_count(&sweep.cell_transforms) > 0
+                            || sweep.flow_motion.is_some()
                             || sweep.opacity < 1.0)
                             && item_renderer.set_text_paint_effects(Some(layout.paint_effects(
                                 sweep,

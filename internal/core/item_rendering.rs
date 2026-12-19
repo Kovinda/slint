@@ -26,6 +26,9 @@ use core::pin::Pin;
 use std::collections::HashMap;
 use vtable::VRc;
 
+mod text_motion;
+pub use text_motion::TextMotion;
+
 /// A per-item cache.
 ///
 /// Cache rendering information for a given item.
@@ -651,7 +654,16 @@ pub trait RenderText: RenderString {
         let extra = self.sweep().map_or(0.0, |effect| {
             let glow = if effect.glow_strength > 0.0 { effect.glow * 3.0 } else { 0.0 };
             let size = self.target_size();
-            glow + effect.lift + (effect.scale - 1.0).abs() * size.width.max(size.height)
+            let motion = if effect.flow_motion.is_some() { 24.0 } else { 0.0 };
+            let explicit = if crate::model::Model::row_count(&effect.cell_transforms) > 0 {
+                32.0 + size.height
+            } else {
+                0.0
+            };
+            glow + effect.lift
+                + motion
+                + explicit
+                + (effect.scale - 1.0).abs() * size.width.max(size.height)
         });
         let ink = if self.viewport_mask().is_some() { self.glyph_overhang().get() } else { 0.0 };
         LogicalLength::new(blur + extra + ink)
@@ -686,6 +698,8 @@ pub struct TextSweep {
     pub direct_motion: bool,
     /// Paint transforms (logical x, logical y, scale) indexed by source byte.
     pub cell_transforms: crate::model::ModelRc<f32>,
+    /// Item-owned animation state and logical waiting offset.
+    pub flow_motion: Option<(TextMotion, f32, f32)>,
     /// Glyph-mask blur radius in logical pixels.
     pub glow: f32,
     /// Independent glow opacity multiplier.

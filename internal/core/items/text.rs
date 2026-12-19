@@ -70,6 +70,11 @@ pub struct ComplexText {
     pub highlight_softness: Property<LogicalLength>,
     pub highlight_lift: Property<LogicalLength>,
     pub highlight_direct_motion: Property<bool>,
+    pub highlight_flow_motion: Property<bool>,
+    pub highlight_motion_generation: Property<i32>,
+    pub highlight_wait_offset: Property<LogicalLength>,
+    pub highlight_motion_strength: Property<f32>,
+    motion_state: core::cell::RefCell<Option<crate::item_rendering::TextMotion>>,
     pub highlight_cell_transforms: Property<crate::model::ModelRc<f32>>,
     pub highlight_glow: Property<LogicalLength>,
     pub highlight_glow_strength: Property<f32>,
@@ -248,9 +253,13 @@ impl RenderText for ComplexText {
         let end = usize::try_from(self.highlight_end()).ok()?;
         let text = self.text();
         let transforms = self.highlight_cell_transforms();
+        let flow = self.highlight_flow_motion();
+        if !flow {
+            self.motion_state.borrow_mut().take();
+        }
         crate::model::Model::model_tracker(&transforms).track_row_count_changes();
         if start > end
-            || (end == 0 && crate::model::Model::row_count(&transforms) == 0)
+            || (end == 0 && !flow && crate::model::Model::row_count(&transforms) == 0)
             || text.get(start..end).is_none()
         {
             return None;
@@ -267,6 +276,17 @@ impl RenderText for ComplexText {
             lift: bounded(self.highlight_lift().get(), 16.0),
             direct_motion: self.highlight_direct_motion(),
             cell_transforms: transforms,
+            flow_motion: flow.then(|| {
+                (
+                    crate::item_rendering::TextMotion::prepare(
+                        &self.motion_state,
+                        self.highlight_motion_generation(),
+                        text,
+                    ),
+                    bounded(self.highlight_wait_offset().get(), 16.0),
+                    bounded(self.highlight_motion_strength(), 1.0),
+                )
+            }),
             glow: bounded(self.highlight_glow().get(), 32.0),
             glow_strength: bounded(self.highlight_glow_strength(), 1.0),
             opacity: 1.0 - bounded(self.highlight_fade(), 1.0),
