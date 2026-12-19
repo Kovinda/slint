@@ -1408,7 +1408,11 @@ impl GlyphRenderer for SkiaItemRenderer<'_> {
                             continue;
                         };
                         let phase = if span.active {
-                            (span.progress * std::f32::consts::PI).sin().max(0.0)
+                            if effects.direct_motion {
+                                1.0
+                            } else {
+                                (span.progress * std::f32::consts::PI).sin().max(0.0)
+                            }
                         } else {
                             0.0
                         };

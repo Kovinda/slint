@@ -154,6 +154,7 @@ impl Layout {
             size,
             softness: sweep.softness * scale.get(),
             lift: sweep.lift * scale.get(),
+            direct_motion: sweep.direct_motion,
             glow: sweep.glow * scale.get(),
             glow_strength: sweep.glow_strength,
             scale: sweep.scale,

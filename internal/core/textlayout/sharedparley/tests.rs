@@ -95,6 +95,7 @@ fn paint_effects_follow_wrapped_advance_and_preserve_geometry() {
         foreground: Color::from_rgb_u8(255, 255, 255).into(),
         softness: 8.0,
         lift: 3.0,
+        direct_motion: false,
         glow: 4.0,
         glow_strength: 0.5,
         scale: 1.0,
@@ -128,6 +129,7 @@ fn paint_effects_keep_bidi_direction_and_completed_prefix() {
         foreground: Color::from_rgb_u8(255, 255, 255).into(),
         softness: 8.0,
         lift: 3.0,
+        direct_motion: true,
         glow: 4.0,
         glow_strength: 1.0,
         scale: 1.0,
@@ -138,6 +140,7 @@ fn paint_effects_keep_bidi_direction_and_completed_prefix() {
     assert!(effects.spans.iter().any(|s| s.active && s.rtl));
     assert!(effects.spans.iter().any(|s| !s.active && s.progress == 1.0));
     assert_eq!(effects.lift, 4.5);
+    assert!(effects.direct_motion);
     assert_eq!(effects.glow, 6.0);
     assert_eq!(effects.glow_strength, 1.0);
 }

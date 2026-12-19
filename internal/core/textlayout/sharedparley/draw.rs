@@ -123,6 +123,7 @@ pub struct TextPaintEffects {
     pub size: LogicalSize,
     pub softness: f32,
     pub lift: f32,
+    pub direct_motion: bool,
     pub glow: f32,
     pub glow_strength: f32,
     pub scale: f32,

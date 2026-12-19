@@ -1206,6 +1206,7 @@ fn build(l: &mut Loader) {
         in property <length> highlight-softness;
         /// Paint-only vertical displacement of the active range.
         in property <length> highlight-lift;
+        in property <bool> highlight-direct-motion;
         /// Radius of the lit glyph mask glow. Zero disables glow.
         in property <length> highlight-glow;
         /// Independent glow intensity, clamped to zero through one.

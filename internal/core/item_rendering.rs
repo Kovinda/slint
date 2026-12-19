@@ -682,6 +682,8 @@ pub struct TextSweep {
     pub softness: f32,
     /// Maximum vertical displacement in logical pixels.
     pub lift: f32,
+    /// The caller supplies the motion envelope independently of sweep progress.
+    pub direct_motion: bool,
     /// Glyph-mask blur radius in logical pixels.
     pub glow: f32,
     /// Independent glow opacity multiplier.
