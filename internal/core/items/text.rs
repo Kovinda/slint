@@ -277,12 +277,15 @@ impl RenderText for ComplexText {
             direct_motion: self.highlight_direct_motion(),
             cell_transforms: transforms,
             flow_motion: flow.then(|| {
+                let state = crate::item_rendering::TextMotion::prepare(
+                    &self.motion_state,
+                    self.highlight_motion_generation(),
+                    text,
+                );
+                let cue = state.cue(start, end, bounded(progress, 1.0));
                 (
-                    crate::item_rendering::TextMotion::prepare(
-                        &self.motion_state,
-                        self.highlight_motion_generation(),
-                        text,
-                    ),
+                    state,
+                    cue,
                     bounded(self.highlight_wait_offset().get(), 16.0),
                     bounded(self.highlight_motion_strength(), 1.0),
                 )

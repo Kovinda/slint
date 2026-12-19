@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
 
 //! Paint-only, item-owned response for independently moving shaped clusters.
-use alloc::{collections::BTreeMap, rc::Rc};
+use super::text_motion_math::{Axis, FlowCue};
+use alloc::{collections::BTreeMap, rc::Rc, vec::Vec};
 use core::cell::RefCell;
-#[cfg(not(feature = "std"))]
-use num_traits::Float;
+use unicode_segmentation::UnicodeSegmentation;
 
 /// Motion handle owned by one Text item, never by the shared layout cache.
 #[derive(Clone, Debug)]
@@ -21,6 +21,7 @@ impl PartialEq for TextMotion {
 struct Cells {
     generation: i32,
     text: crate::SharedString,
+    boundaries: Vec<usize>,
     cells: BTreeMap<usize, Cell>,
 }
 
@@ -29,32 +30,6 @@ struct Cell {
     frame: u64,
     offset: Axis,
     swell: Axis,
-}
-
-#[derive(Debug, Default)]
-struct Axis {
-    value: f32,
-    velocity: f32,
-}
-
-impl Axis {
-    fn close(&self, target: f32) -> bool {
-        (self.value - target).abs() < 0.0005 && self.velocity.abs() < 0.005
-    }
-
-    fn step(&mut self, target: f32, dt: f32, response: f32) {
-        if self.close(target) {
-            self.value = target;
-            self.velocity = 0.0;
-            return;
-        }
-        let omega = response.recip();
-        let y = self.value - target;
-        let e = (-omega * dt).exp();
-        let tmp = (self.velocity + omega * y) * dt;
-        self.value = target + (y + tmp) * e;
-        self.velocity = (self.velocity - omega * tmp) * e;
-    }
 }
 
 impl TextMotion {
@@ -68,11 +43,39 @@ impl TextMotion {
         let state = slot.get_or_insert_with(|| Self(Rc::default()));
         {
             let mut cells = state.0.borrow_mut();
-            if cells.generation != generation || cells.text != text {
-                *cells = Cells { generation, text, cells: BTreeMap::new() };
+            if cells.text != text {
+                cells.boundaries = text
+                    .grapheme_indices(true)
+                    .map(|(byte, _)| byte)
+                    .chain(core::iter::once(text.len()))
+                    .collect();
+                cells.text = text;
+                cells.cells.clear();
+            }
+            if cells.generation != generation {
+                cells.generation = generation;
+                cells.cells.clear();
             }
         }
         state.clone()
+    }
+
+    /// Convert source bytes to grapheme positions without splitting a cluster.
+    pub fn cue(&self, start: usize, end: usize, fraction: f32) -> FlowCue {
+        let state = self.0.borrow();
+        // A provider boundary inside a grapheme leaves that cluster with
+        // the preceding span instead of starting its rise a second time.
+        let first = state.boundaries.partition_point(|byte| *byte < start);
+        let last =
+            if start == end { first } else { state.boundaries.partition_point(|byte| *byte < end) };
+        FlowCue::new(first, last, fraction)
+    }
+
+    /// Get the rise and held-note targets at a shaped cluster's source start.
+    pub fn targets(&self, cue: FlowCue, byte: usize) -> (f32, f32) {
+        let state = self.0.borrow();
+        let index = state.boundaries.partition_point(|start| *start <= byte).saturating_sub(1);
+        cue.targets(index)
     }
 
     /// Return the current logical vertical displacement and scale delta.
@@ -90,8 +93,8 @@ impl TextMotion {
         let mut state = self.0.borrow_mut();
         let cell = state.cells.entry(cluster).or_insert_with(|| Cell {
             frame,
-            offset: Axis { value: offset, velocity: 0.0 },
-            swell: Axis { value: swell, velocity: 0.0 },
+            offset: Axis::at(offset),
+            swell: Axis::at(swell),
         });
         if frame != cell.frame {
             let elapsed = frame.saturating_sub(cell.frame);
@@ -103,7 +106,7 @@ impl TextMotion {
         (
             cell.offset.value,
             cell.swell.value,
-            !cell.offset.close(offset) || !cell.swell.close(swell),
+            cell.offset.moving(offset) || cell.swell.moving(swell),
         )
     }
 }
@@ -111,6 +114,18 @@ impl TextMotion {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn composed_clusters_have_one_logical_position() {
+        let slot = RefCell::default();
+        let state = TextMotion::prepare(&slot, 1, "e\u{301}한글 right".into());
+        let cue = state.cue(0, "e\u{301}한글".len(), 0.5);
+        assert_eq!(state.targets(cue, 0), state.targets(cue, 1));
+        assert!(state.targets(cue, 0).0 > state.targets(cue, 6).0);
+        assert_eq!(state.targets(cue, 10), (0.0, 0.0));
+        let new_word = state.cue(10, 15, 0.1);
+        assert_eq!(state.targets(new_word, 6), (1.0, 0.0));
+    }
 
     #[test]
     fn motion_is_per_cell_and_once_per_tick_and_reseeds_on_jump() {

@@ -28,6 +28,8 @@ use vtable::VRc;
 
 mod text_motion;
 pub use text_motion::TextMotion;
+mod text_motion_math;
+pub use text_motion_math::FlowCue;
 
 /// A per-item cache.
 ///
@@ -699,7 +701,7 @@ pub struct TextSweep {
     /// Paint transforms (logical x, logical y, scale) indexed by source byte.
     pub cell_transforms: crate::model::ModelRc<f32>,
     /// Item-owned animation state and logical waiting offset.
-    pub flow_motion: Option<(TextMotion, f32, f32)>,
+    pub flow_motion: Option<(TextMotion, FlowCue, f32, f32)>,
     /// Glyph-mask blur radius in logical pixels.
     pub glow: f32,
     /// Independent glow opacity multiplier.

@@ -1422,38 +1422,13 @@ impl GlyphRenderer for SkiaItemRenderer<'_> {
                             })
                             .or_else(|| {
                                 let g = source?;
-                                let (motion, wait, strength) = effects.flow_motion.as_ref()?;
-                                let smooth = |value: f32| {
-                                    let t = value.clamp(0.0, 1.0);
-                                    t * t * (3.0 - 2.0 * t)
-                                };
-                                let (rise, swell) = match span {
-                                    Some(s) if s.active => {
-                                        let position = if s.rtl {
-                                            s.rect.max_x() - g.pivot_x
-                                        } else {
-                                            g.pivot_x - s.rect.min_x()
-                                        };
-                                        let front = s.rect.width() * s.progress - position;
-                                        let advance = g.advance.abs().max(font_size.get() * 0.25);
-                                        let local = front / advance;
-                                        let cell_rise = if s.progress >= 1.0 {
-                                            1.0
-                                        } else {
-                                            smooth((local + 1.0) / 2.5)
-                                        };
-                                        let rise =
-                                            0.45 * smooth(s.progress / 0.85) + 0.55 * cell_rise;
-                                        (rise, (effects.scale - 1.0) * smooth((local + 0.85) / 1.4))
-                                    }
-                                    Some(_) => (1.0, 0.0),
-                                    None => (0.0, 0.0),
-                                };
-                                let y = (wait * (1.0 - rise)
-                                    - 2.5 * (swell / 0.075).clamp(0.0, 1.0))
-                                    * strength;
-                                let (dy, scale) =
-                                    motion.sample(g.source.start, y, swell * strength);
+                                let (motion, cue, wait, strength) = effects.flow_motion.as_ref()?;
+                                let (rise, local_swell) = motion.targets(*cue, g.source.start);
+                                let waiting = (1.0 - rise) * strength;
+                                let swell = (effects.scale - 1.0).max(0.0) * local_swell * strength;
+                                let (waiting, scale) =
+                                    motion.sample(g.source.start, waiting, swell);
+                                let dy = wait * (waiting - (scale / 0.075).clamp(0.0, 1.0));
                                 Some((0.0, dy * effects.physical_scale, 1.0 + scale, g.pivot_x))
                             });
                         let Some(span) = span else {
