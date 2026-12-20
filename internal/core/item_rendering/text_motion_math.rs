@@ -186,7 +186,7 @@ mod tests {
             assert!(current[0] >= last[0] && current[1] >= last[1]);
             assert!(current[0] > current[1] || progress == 1.0);
             assert_eq!(cue.targets(6), (0.0, 0.0));
-            eprintln!("{:.0}% {current:?}", progress * 100.0);
+            std::eprintln!("{:.0}% {current:?}", progress * 100.0);
             last = current;
         }
         assert_eq!(last, [1.0, 1.0]);

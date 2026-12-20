@@ -1176,6 +1176,26 @@ mod tests {
     }
 
     #[test]
+    fn test_data_tracking_isolates_indexed_readers() {
+        let model = VecModel::from(vec![1u8, 2, 3]);
+        let first = Box::pin(<crate::properties::PropertyTracker>::default());
+        let second = Box::pin(<crate::properties::PropertyTracker>::default());
+        let all = Box::pin(<crate::properties::PropertyTracker>::default());
+        first.as_ref().evaluate(|| model.row_data_tracked(0));
+        all.as_ref().evaluate(|| model.model_tracker().track_any_change(3, crate::InternalToken));
+        second.as_ref().evaluate(|| model.row_data_tracked(1));
+        model.set_row_data(1, 9);
+        assert!(!first.is_dirty());
+        assert!(second.is_dirty());
+        assert!(all.is_dirty());
+        model.remove(0);
+        assert!(first.is_dirty());
+        assert_eq!(first.as_ref().evaluate(|| model.row_data_tracked(0)), Some(9));
+        model.set_row_data(0, 4);
+        assert!(first.is_dirty());
+    }
+
+    #[test]
     fn test_data_tracking_outside_a_binding() {
         let model: Rc<VecModel<u8>> = Rc::new(VecModel::from(vec![0, 1, 2, 3, 4]));
         let handle = ModelRc::from(model.clone());
