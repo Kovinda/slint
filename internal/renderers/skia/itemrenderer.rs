@@ -751,8 +751,7 @@ impl ItemRenderer for SkiaItemRenderer<'_> {
             horizontal,
             vertical,
         );
-        let restore = self.save_canvas_and_pixel_align_origin(anchor);
-        self.text_blur = (text.blur_radius() * self.scale_factor).get();
+        let blur = (text.blur_radius() * self.scale_factor).get();
         let text_mask = text.viewport_mask().and_then(|mask| {
             let colors: [skia_safe::Color4f; 4] = [
                 skia_safe::Color::TRANSPARENT.into(),
@@ -776,18 +775,58 @@ impl ItemRenderer for SkiaItemRenderer<'_> {
                 None,
             )
         });
-        if text_mask.is_some() {
-            let padding = text.paint_padding().get() * self.scale_factor.get();
-            let bounds = skia_safe::Rect::new(
-                -padding,
-                -padding,
-                size.width * self.scale_factor.get() + padding,
-                size.height * self.scale_factor.get() + padding,
-            );
+        let restore = text_mask.is_none() && self.save_canvas_and_pixel_align_origin(anchor);
+        if let Some(mask) = text_mask.as_ref() {
+            // Isolate each masked label. Nested opacity and mask layers can otherwise
+            // leave fragments of an earlier row inside the next one on OpenGL.
+            let padding = (text.paint_padding().get() * self.scale_factor.get()).ceil() + 1.;
+            let width = (size.width * self.scale_factor.get()).ceil() + 2. * padding;
+            let height = (size.height * self.scale_factor.get()).ceil() + 2. * padding;
+            if width * height <= 4_194_304. {
+                let info =
+                    skia_safe::ImageInfo::new_n32_premul((width as i32, height as i32), None);
+                if let Some(mut surface) = self.canvas.new_surface(&info, None) {
+                    let canvas = surface.canvas();
+                    canvas.clear(skia_safe::Color::TRANSPARENT);
+                    canvas.translate((padding, padding));
+                    let mut row = SkiaItemRenderer::new(
+                        canvas,
+                        self.window,
+                        self.surface,
+                        self.image_cache,
+                        self.layer_cache,
+                        self.path_cache,
+                        self.text_layout_cache,
+                        self.box_shadow_cache,
+                    );
+                    row.text_blur = blur;
+                    sharedparley::draw_text(
+                        &mut row,
+                        text,
+                        Some(self_rc),
+                        size,
+                        Some(self.text_layout_cache),
+                    );
+                    row.text_bloom.finish(canvas);
+                    let mut paint = skia_safe::Paint::default();
+                    paint.set_shader(mask.clone()).set_blend_mode(skia_safe::BlendMode::DstIn);
+                    canvas.draw_paint(&paint);
+                    // Keep fractional row travel until the final filtered composite.
+                    self.canvas.draw_image_with_sampling_options(
+                        surface.image_snapshot(),
+                        (-padding, -padding),
+                        skia_safe::sampling_options::FilterMode::Linear,
+                        self.default_paint().as_ref(),
+                    );
+                    return;
+                }
+            }
+            let bounds = skia_safe::Rect::from_xywh(-padding, -padding, width, height);
             self.canvas.save();
             self.canvas.clip_rect(bounds, None, false);
             self.canvas.save_layer_alpha_f(Some(bounds), 1.0);
         }
+        self.text_blur = blur;
         sharedparley::draw_text(self, text, Some(self_rc), size, Some(self.text_layout_cache));
         self.text_bloom.finish(self.canvas);
         if let Some(mask) = text_mask {
@@ -1405,6 +1444,10 @@ impl GlyphRenderer for SkiaItemRenderer<'_> {
         };
         let mut font = skia_safe::Font::from_typeface(type_face, font_size.get());
         font.set_subpixel(true);
+        if self.text_paint_effects.as_ref().is_some_and(|fx| fx.flow_motion.is_some()) {
+            // A sung cluster moves by only a few pixels over the whole lift.
+            font.set_baseline_snap(false).set_hinting(skia_safe::FontHinting::None);
+        }
         // The typeface itself is cached (keyed on blob + variation settings, not synthesis), so
         // faux styling has to be applied to this per-draw-call `Font` instead: skewing or
         // emboldening the cached typeface would leak into every other run drawn with it.
