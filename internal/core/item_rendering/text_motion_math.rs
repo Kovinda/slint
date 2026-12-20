@@ -18,6 +18,15 @@ pub struct FlowCue {
 }
 
 impl FlowCue {
+    /// Number of grapheme positions covered by this cue.
+    pub fn len(self) -> usize {
+        self.end - self.start
+    }
+
+    /// Whether this cue spans any grapheme positions.
+    pub fn is_empty(self) -> bool {
+        self.start == self.end
+    }
     /// Identify the source word that owns a logical cell.
     pub fn group(self, cell: usize) -> Option<usize> {
         (self.start..self.end).contains(&cell).then_some(self.start)

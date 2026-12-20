@@ -150,6 +150,7 @@ pub struct TextPaintEffects {
     pub flow_motion:
         Option<(crate::item_rendering::TextMotion, crate::item_rendering::FlowCue, f32, f32, bool)>,
     pub glow: f32,
+    pub moving_bloom: bool,
     pub glow_strength: f32,
     pub scale: f32,
     pub opacity: f32,

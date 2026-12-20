@@ -159,6 +159,7 @@ impl Layout {
             physical_scale: scale.get(),
             flow_motion: sweep.flow_motion.clone(),
             glow: sweep.glow * scale.get(),
+            moving_bloom: sweep.moving_bloom,
             glow_strength: sweep.glow_strength,
             scale: sweep.scale,
             opacity: sweep.opacity,

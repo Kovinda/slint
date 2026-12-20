@@ -5,6 +5,8 @@
 use super::text_motion_math::{Axis, FlowCue};
 use alloc::{collections::BTreeMap, rc::Rc, vec::Vec};
 use core::cell::RefCell;
+#[cfg(not(feature = "std"))]
+use num_traits::Float;
 use unicode_segmentation::UnicodeSegmentation;
 
 /// Motion handle owned by one Text item, never by the shared layout cache.
@@ -23,6 +25,32 @@ struct Cells {
     text: crate::SharedString,
     boundaries: Vec<usize>,
     cells: BTreeMap<usize, Cell>,
+    bloom: BloomResponse,
+}
+
+#[derive(Debug, Default)]
+struct BloomResponse {
+    frame: u64,
+    value: f32,
+}
+
+impl BloomResponse {
+    fn sample(&mut self, frame: u64, target: f32, enabled: bool) -> (f32, bool) {
+        let elapsed = frame.saturating_sub(self.frame);
+        if !enabled {
+            self.value = 0.0;
+        } else if target >= self.value {
+            self.value = target;
+        } else if elapsed != 0 {
+            self.value =
+                target + (self.value - target) * 0.88_f32.powf(elapsed.min(64) as f32 * 0.06);
+            if (self.value - target) < 0.01 {
+                self.value = target;
+            }
+        }
+        self.frame = frame;
+        (self.value, enabled && self.value > target)
+    }
 }
 
 #[derive(Debug)]
@@ -52,10 +80,12 @@ impl TextMotion {
                     .collect();
                 cells.text = text;
                 cells.cells.clear();
+                cells.bloom = BloomResponse::default();
             }
             if cells.generation != generation {
                 cells.generation = generation;
                 cells.cells.clear();
+                cells.bloom = BloomResponse::default();
             }
         }
         state.clone()
@@ -87,6 +117,16 @@ impl TextMotion {
             .get(byte..)
             .and_then(|text| text.chars().next())
             .is_some_and(|c| !c.is_whitespace() && !c.is_control())
+    }
+
+    /// Sample the independent bloom envelope at the current animation tick.
+    pub fn bloom(&self, target: f32, enabled: bool) -> f32 {
+        let tick = crate::properties::evaluate_no_tracking(crate::animations::current_tick);
+        let (value, moving) = self.0.borrow_mut().bloom.sample(tick.as_millis(), target, enabled);
+        if moving {
+            crate::animations::animation_tick();
+        }
+        value
     }
 
     /// Preserve the source word identity while the cluster's swell releases.

@@ -78,6 +78,7 @@ pub struct ComplexText {
     motion_state: core::cell::RefCell<Option<crate::item_rendering::TextMotion>>,
     pub highlight_cell_transforms: Property<crate::model::ModelRc<f32>>,
     pub highlight_glow: Property<LogicalLength>,
+    pub highlight_moving_bloom: Property<bool>,
     pub highlight_glow_strength: Property<f32>,
     pub highlight_scale: Property<f32>,
     pub highlight_fade: Property<f32>,
@@ -293,6 +294,7 @@ impl RenderText for ComplexText {
                 )
             }),
             glow: bounded(self.highlight_glow().get(), 32.0),
+            moving_bloom: self.highlight_moving_bloom(),
             glow_strength: bounded(self.highlight_glow_strength(), 1.0),
             opacity: 1.0 - bounded(self.highlight_fade(), 1.0),
             scale: if self.highlight_scale().is_finite() && self.highlight_scale() > 0.0 {

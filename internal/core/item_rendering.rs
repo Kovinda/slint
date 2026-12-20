@@ -704,6 +704,8 @@ pub struct TextSweep {
     pub flow_motion: Option<(TextMotion, FlowCue, f32, f32, bool)>,
     /// Glyph-mask blur radius in logical pixels.
     pub glow: f32,
+    /// Whether glow uses a localized bloom following the shaped sweep.
+    pub moving_bloom: bool,
     /// Independent glow opacity multiplier.
     pub glow_strength: f32,
     /// Active range scale about its baseline.

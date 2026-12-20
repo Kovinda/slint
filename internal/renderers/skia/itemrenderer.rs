@@ -51,6 +51,7 @@ pub struct SkiaItemRenderer<'a> {
     flow_cells: Vec<i_slint_core::item_rendering::ElasticCell>,
     flow_samples: Vec<(usize, f32, f32, f32)>,
     text_blur: f32,
+    text_bloom: super::text_bloom::TextBloom,
 }
 
 impl<'a> SkiaItemRenderer<'a> {
@@ -77,6 +78,7 @@ impl<'a> SkiaItemRenderer<'a> {
             flow_cells: Vec::new(),
             flow_samples: Vec::new(),
             text_blur: 0.0,
+            text_bloom: Default::default(),
             canvas,
             scale_factor: ScaleFactor::new(window.scale_factor()),
             window,
@@ -787,6 +789,7 @@ impl ItemRenderer for SkiaItemRenderer<'_> {
             self.canvas.save_layer_alpha_f(Some(bounds), 1.0);
         }
         sharedparley::draw_text(self, text, Some(self_rc), size, Some(self.text_layout_cache));
+        self.text_bloom.finish(self.canvas);
         if let Some(mask) = text_mask {
             // Apply the viewport mask once to the composed base, reveal and glow.
             let mut paint = skia_safe::Paint::default();
@@ -1311,6 +1314,12 @@ impl GlyphRenderer for SkiaItemRenderer<'_> {
         self.flow_samples.sort_unstable_by_key(|sample| sample.0);
     }
     fn set_text_paint_effects(&mut self, effects: Option<sharedparley::TextPaintEffects>) -> bool {
+        if let Some(effect) = effects.as_ref().filter(|e| e.moving_bloom) {
+            if let Some((motion, ..)) = effect.flow_motion.as_ref() {
+                let amplitude = motion.bloom(effect.glow_strength * 1.6, effect.glow > 0.0);
+                self.text_bloom.start(effect, amplitude);
+            }
+        }
         if effects.is_none() {
             self.text_glyph_sources = Default::default();
             self.flow_samples.clear();
@@ -1598,7 +1607,9 @@ impl GlyphRenderer for SkiaItemRenderer<'_> {
                                 ));
                             }
                         }
-                        if effects.glow > 0.0 && effects.glow_strength > 0.0 {
+                        if effects.moving_bloom {
+                            self.text_bloom.glyph(*id, position, &font, &lit);
+                        } else if effects.glow > 0.0 && effects.glow_strength > 0.0 {
                             let mut glow = lit.clone();
                             glow.set_mask_filter(skia_safe::MaskFilter::blur(
                                 skia_safe::BlurStyle::Normal,
