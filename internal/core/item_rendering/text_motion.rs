@@ -30,6 +30,7 @@ struct Cell {
     frame: u64,
     offset: Axis,
     swell: Axis,
+    group: Option<usize>,
 }
 
 impl TextMotion {
@@ -78,6 +79,51 @@ impl TextMotion {
         cue.targets(index)
     }
 
+    /// Skip whitespace when measuring the footprint of an elastic word.
+    pub fn has_ink(&self, byte: usize) -> bool {
+        self.0
+            .borrow()
+            .text
+            .get(byte..)
+            .and_then(|text| text.chars().next())
+            .is_some_and(|c| !c.is_whitespace() && !c.is_control())
+    }
+
+    /// Preserve the source word identity while the cluster's swell releases.
+    pub fn sample_elastic(
+        &self,
+        cue: FlowCue,
+        byte: usize,
+        strength: f32,
+        envelope: f32,
+        enabled: bool,
+    ) -> (f32, f32, Option<usize>) {
+        let index =
+            self.0.borrow().boundaries.partition_point(|start| *start <= byte).saturating_sub(1);
+        let (rise, local_swell) = cue.targets(index);
+        if !enabled {
+            if let Some(cell) = self.0.borrow_mut().cells.get_mut(&byte) {
+                cell.swell = Axis::at(0.0);
+                cell.group = None;
+            }
+        }
+        let (waiting, swell) = self.sample(
+            byte,
+            (1.0 - rise) * strength,
+            if enabled { envelope * local_swell * strength } else { 0.0 },
+        );
+        let mut state = self.0.borrow_mut();
+        let group = state.cells.get_mut(&byte).and_then(|cell| {
+            if enabled {
+                if let Some(group) = cue.group(index) {
+                    cell.group = Some(group);
+                }
+            }
+            cell.group
+        });
+        (waiting, swell, group)
+    }
+
     /// Return the current logical vertical displacement and scale delta.
     /// The same cluster can be submitted multiple times at a single animation tick.
     pub fn sample(&self, cluster: usize, offset: f32, swell: f32) -> (f32, f32) {
@@ -95,6 +141,7 @@ impl TextMotion {
             frame,
             offset: Axis::at(offset),
             swell: Axis::at(swell),
+            group: None,
         });
         if frame != cell.frame {
             let elapsed = frame.saturating_sub(cell.frame);

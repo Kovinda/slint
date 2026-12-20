@@ -39,6 +39,8 @@ pub trait GlyphRenderer: crate::item_rendering::ItemRenderer {
     }
     /// Associates positioned glyphs with their shaped source clusters for this run.
     fn set_text_glyph_sources(&mut self, _sources: Rc<[TextGlyphSource]>) {}
+    /// Supply all glyph runs of a visual line before painting any of its glyphs.
+    fn set_text_glyph_line(&mut self, _runs: &[Rc<[TextGlyphSource]>]) {}
     /// Installs paint-only text effects. Unsupported backends retain the basic sweep.
     fn set_text_paint_effects(&mut self, _effects: Option<TextPaintEffects>) -> bool {
         false
@@ -129,6 +131,8 @@ pub struct TextGlyphSource {
     pub baseline: f32,
     pub advance: f32,
     pub pivot_x: f32,
+    pub cluster_left: f32,
+    pub cluster_right: f32,
     pub source: core::ops::Range<usize>,
 }
 
@@ -144,7 +148,7 @@ pub struct TextPaintEffects {
     pub cell_transforms: crate::model::ModelRc<f32>,
     pub physical_scale: f32,
     pub flow_motion:
-        Option<(crate::item_rendering::TextMotion, crate::item_rendering::FlowCue, f32, f32)>,
+        Option<(crate::item_rendering::TextMotion, crate::item_rendering::FlowCue, f32, f32, bool)>,
     pub glow: f32,
     pub glow_strength: f32,
     pub scale: f32,
@@ -203,6 +207,8 @@ impl TextParagraph {
                                 advance: g.advance,
                                 source,
                                 pivot_x: g.x,
+                                cluster_left: g.x,
+                                cluster_right: g.x + g.advance,
                             });
                         }
                         runs.push(sources);
@@ -213,6 +219,8 @@ impl TextParagraph {
                         for g in &mut sources {
                             if let Some((left, right)) = bounds.get(&g.source.start) {
                                 g.pivot_x = (left + right) * 0.5;
+                                g.cluster_left = *left;
+                                g.cluster_right = *right;
                             }
                         }
                         sources.sort_by_key(|s| (s.glyph_id, s.x.to_bits(), s.y.to_bits()));
@@ -370,6 +378,9 @@ impl TextParagraph {
             let source_runs = item_renderer
                 .wants_text_glyph_sources()
                 .then(|| self.paint_geometry_for_line(&line, index, para_y));
+            if let Some(runs) = source_runs.as_ref() {
+                item_renderer.set_text_glyph_line(runs);
+            }
             let mut run_index = 0;
             for item in line.items() {
                 match item {

@@ -71,6 +71,7 @@ pub struct ComplexText {
     pub highlight_lift: Property<LogicalLength>,
     pub highlight_direct_motion: Property<bool>,
     pub highlight_flow_motion: Property<bool>,
+    pub highlight_elastic_notes: Property<bool>,
     pub highlight_motion_generation: Property<i32>,
     pub highlight_wait_offset: Property<LogicalLength>,
     pub highlight_motion_strength: Property<f32>,
@@ -288,6 +289,7 @@ impl RenderText for ComplexText {
                     cue,
                     bounded(self.highlight_wait_offset().get(), 16.0),
                     bounded(self.highlight_motion_strength(), 1.0),
+                    self.highlight_elastic_notes(),
                 )
             }),
             glow: bounded(self.highlight_glow().get(), 32.0),

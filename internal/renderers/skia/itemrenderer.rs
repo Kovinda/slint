@@ -47,6 +47,9 @@ pub struct SkiaItemRenderer<'a> {
     box_shadow_cache: &'a SkiaBoxShadowCache,
     text_paint_effects: Option<sharedparley::TextPaintEffects>,
     text_glyph_sources: std::rc::Rc<[sharedparley::TextGlyphSource]>,
+    flow_sources: Vec<sharedparley::TextGlyphSource>,
+    flow_cells: Vec<i_slint_core::item_rendering::ElasticCell>,
+    flow_samples: Vec<(usize, f32, f32, f32)>,
     text_blur: f32,
 }
 
@@ -70,6 +73,9 @@ impl<'a> SkiaItemRenderer<'a> {
         Self {
             text_paint_effects: None,
             text_glyph_sources: Default::default(),
+            flow_sources: Vec::new(),
+            flow_cells: Vec::new(),
+            flow_samples: Vec::new(),
             text_blur: 0.0,
             canvas,
             scale_factor: ScaleFactor::new(window.scale_factor()),
@@ -1257,9 +1263,57 @@ impl GlyphRenderer for SkiaItemRenderer<'_> {
             self.text_glyph_sources = sources;
         }
     }
+    fn set_text_glyph_line(&mut self, runs: &[std::rc::Rc<[sharedparley::TextGlyphSource]>]) {
+        use i_slint_core::item_rendering::{ElasticCell, spread_cells};
+        self.flow_samples.clear();
+        let Some(effects) = self.text_paint_effects.as_ref() else { return };
+        let Some((motion, cue, wait, strength, held)) = effects.flow_motion.as_ref() else {
+            return;
+        };
+        self.flow_sources.clear();
+        self.flow_sources.extend(
+            runs.iter()
+                .flat_map(|run| run.iter())
+                .filter(|glyph| motion.has_ink(glyph.source.start))
+                .cloned(),
+        );
+        self.flow_sources.sort_unstable_by_key(|glyph| glyph.source.start);
+        self.flow_sources.dedup_by_key(|glyph| glyph.source.start);
+        self.flow_sources.sort_unstable_by(|a, b| a.cluster_left.total_cmp(&b.cluster_left));
+        self.flow_cells.clear();
+        for glyph in &self.flow_sources {
+            let (waiting, swell, group) = motion.sample_elastic(
+                *cue,
+                glyph.source.start,
+                *strength,
+                (effects.scale - 1.0).max(0.0),
+                *held,
+            );
+            self.flow_cells.push(ElasticCell {
+                group,
+                left: glyph.cluster_left,
+                right: glyph.cluster_right,
+                swell,
+                dx: 0.0,
+                zoom: 0.0,
+            });
+            let dy = wait * waiting * effects.physical_scale
+                - effects.lift * (swell / 0.075).clamp(0.0, 1.0);
+            self.flow_samples.push((glyph.source.start, 0.0, dy, 1.0));
+        }
+        if *held {
+            spread_cells(&mut self.flow_cells, effects.size.width * effects.physical_scale);
+            for (sample, cell) in self.flow_samples.iter_mut().zip(&self.flow_cells) {
+                sample.1 = cell.dx;
+                sample.3 += cell.zoom;
+            }
+        }
+        self.flow_samples.sort_unstable_by_key(|sample| sample.0);
+    }
     fn set_text_paint_effects(&mut self, effects: Option<sharedparley::TextPaintEffects>) -> bool {
         if effects.is_none() {
             self.text_glyph_sources = Default::default();
+            self.flow_samples.clear();
         }
         self.text_paint_effects = effects;
         true
@@ -1422,14 +1476,12 @@ impl GlyphRenderer for SkiaItemRenderer<'_> {
                             })
                             .or_else(|| {
                                 let g = source?;
-                                let (motion, cue, wait, strength) = effects.flow_motion.as_ref()?;
-                                let (rise, local_swell) = motion.targets(*cue, g.source.start);
-                                let waiting = (1.0 - rise) * strength;
-                                let swell = (effects.scale - 1.0).max(0.0) * local_swell * strength;
-                                let (waiting, scale) =
-                                    motion.sample(g.source.start, waiting, swell);
-                                let dy = wait * (waiting - (scale / 0.075).clamp(0.0, 1.0));
-                                Some((0.0, dy * effects.physical_scale, 1.0 + scale, g.pivot_x))
+                                let index = self
+                                    .flow_samples
+                                    .binary_search_by_key(&g.source.start, |sample| sample.0)
+                                    .ok()?;
+                                let (_, dx, dy, scale) = self.flow_samples[index];
+                                Some((dx, dy, scale, g.pivot_x))
                             });
                         let Some(span) = span else {
                             let (dx, dy, scale, pivot_x) = cell.unwrap_or((0.0, 0.0, 1.0, point.x));
