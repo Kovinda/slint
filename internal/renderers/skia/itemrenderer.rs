@@ -25,6 +25,8 @@ use i_slint_core::window::WindowInner;
 use i_slint_core::{Brush, Color, SharedString};
 use skia_safe::{Matrix, TileMode};
 
+mod lyrics_canvas;
+
 pub type SkiaBoxShadowCache = BoxShadowCache<skia_safe::Image>;
 
 #[derive(Clone, Copy)]
@@ -51,6 +53,7 @@ pub struct SkiaItemRenderer<'a> {
     flow_cells: Vec<i_slint_core::item_rendering::ElasticCell>,
     flow_samples: Vec<(usize, f32, f32, f32)>,
     text_blur: f32,
+    lyrics_scene: bool,
     text_bloom: super::text_bloom::TextBloom,
 }
 
@@ -78,6 +81,7 @@ impl<'a> SkiaItemRenderer<'a> {
             flow_cells: Vec::new(),
             flow_samples: Vec::new(),
             text_blur: 0.0,
+            lyrics_scene: false,
             text_bloom: Default::default(),
             canvas,
             scale_factor: ScaleFactor::new(window.scale_factor()),
@@ -752,6 +756,10 @@ impl ItemRenderer for SkiaItemRenderer<'_> {
             vertical,
         );
         let blur = (text.blur_radius() * self.scale_factor).get();
+        if self.lyrics_scene {
+            self.draw_scene_label(text, self_rc, size, blur);
+            return;
+        }
         let text_mask = text.viewport_mask().and_then(|mask| {
             let colors: [skia_safe::Color4f; 4] = [
                 skia_safe::Color::TRANSPARENT.into(),
@@ -1194,7 +1202,7 @@ impl ItemRenderer for SkiaItemRenderer<'_> {
         _size: LogicalSize,
     ) -> RenderingResult {
         let opacity = opacity_item.opacity();
-        if Opacity::need_layer(item_rc, opacity) {
+        if !self.lyrics_scene && Opacity::need_layer(item_rc, opacity) {
             let mut layer = skia_safe::canvas::SaveLayerRec::default();
             let paint = if opacity_item.wraps_backdrop_blur() {
                 // Skia's backdrop filter only reads the layer it's drawn into.
@@ -1231,8 +1239,11 @@ impl ItemRenderer for SkiaItemRenderer<'_> {
         &mut self,
         layer_item: Pin<&Layer>,
         self_rc: &ItemRc,
-        _size: LogicalSize,
+        size: LogicalSize,
     ) -> RenderingResult {
+        if layer_item.lyrics_scene() && self.draw_lyrics_scene(layer_item, self_rc, size) {
+            return RenderingResult::ContinueRenderingWithoutChildren;
+        }
         // A cached layer would hide the backdrop from the blur, see `visit_opacity`.
         if layer_item.cache_rendering_hint() && !layer_item.wraps_backdrop_blur() {
             self.render_and_blend_layer(self_rc)

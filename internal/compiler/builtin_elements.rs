@@ -2668,7 +2668,16 @@ fn build(l: &mut Loader) {
     item! { Layer: Empty {
         in property <bool> cache-rendering-hint;
         in property <bool> wraps-backdrop-blur;
+        in property <bool> lyrics-scene;
+        in property <length> fade-top-depth;
+        in property <length> fade-bottom-depth;
     } }
+
+    element! {
+        /// Composite the text children as one animated, edge-faded scene on Skia.
+        @expands_to_parent_geometry @constant_layout_info(1.)
+        LyricsCanvas: Layer
+    }
 
     element! {
         @is_internal @expands_to_parent_geometry @constant_layout_info(1.)
