@@ -51,6 +51,10 @@ impl Drop for GlutinContext {
 
 /// This surface type renders into the given window with OpenGL, using glutin and glow libraries.
 pub struct OpenGLSurface {
+    #[cfg(windows)]
+    lyrics_frame: std::cell::Cell<bool>,
+    #[cfg(windows)]
+    nonblocking_swap: std::cell::Cell<bool>,
     fb_info: skia_safe::gpu::gl::FramebufferInfo,
     surface: RefCell<skia_safe::Surface>,
     gr_context: RefCell<skia_safe::gpu::DirectContext>,
@@ -59,6 +63,11 @@ pub struct OpenGLSurface {
 }
 
 impl super::Surface for OpenGLSurface {
+    #[cfg(windows)]
+    fn mark_lyrics_frame(&self) {
+        self.lyrics_frame.set(true);
+    }
+
     fn new(
         _shared_context: &SkiaSharedContext,
         window_handle: Arc<dyn raw_window_handle::HasWindowHandle + Send + Sync>,
@@ -131,6 +140,8 @@ impl super::Surface for OpenGLSurface {
         }
 
         let skia_canvas = surface.canvas();
+        #[cfg(windows)]
+        self.lyrics_frame.set(false);
 
         skia_canvas.save();
         let result = callback(
@@ -145,6 +156,22 @@ impl super::Surface for OpenGLSurface {
             pre_present_callback();
         }
 
+        // Winit already paces redraws per window. Don't spend a second vblank
+        // on the shared UI thread when both the bar and lyrics are animating.
+        // Restore normal presentation when this flyout is reused. Drivers may
+        // reject interval changes; don't retry a rejected request every frame.
+        #[cfg(windows)]
+        {
+            let lyrics = self.lyrics_frame.get();
+            if self.nonblocking_swap.replace(lyrics) != lyrics {
+                let interval = if lyrics {
+                    glutin::surface::SwapInterval::DontWait
+                } else {
+                    glutin::surface::SwapInterval::Wait(NonZeroU32::MIN)
+                };
+                let _ = self.glutin_surface.set_swap_interval(current_context, interval);
+            }
+        }
         self.glutin_surface.swap_buffers(current_context).map(|_| DrawOutcome::Success).map_err(
             |glutin_error| {
                 format!("Skia OpenGL Renderer: Error swapping buffers: {glutin_error}").into()
@@ -314,6 +341,10 @@ impl OpenGLSurface {
         .into();
 
         Ok(Self {
+            #[cfg(windows)]
+            lyrics_frame: Default::default(),
+            #[cfg(windows)]
+            nonblocking_swap: Default::default(),
             fb_info,
             surface,
             gr_context: RefCell::new(gr_context),

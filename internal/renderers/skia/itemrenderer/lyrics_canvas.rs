@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
 
 use super::*;
+use i_slint_core::lengths::LogicalLength;
 use skia_safe::Paint;
 
 #[derive(Default)]
@@ -34,6 +35,9 @@ impl SkiaItemRenderer<'_> {
             *slot = self.canvas.new_surface(&info, None);
         }
         let Some(surface) = slot.as_mut() else { return false };
+        if let Some(window_surface) = self.surface {
+            window_surface.mark_lyrics_frame();
+        }
         let canvas = surface.canvas();
         canvas.clear(skia_safe::Color::TRANSPARENT);
         let mut scene = SkiaItemRenderer::new(
@@ -170,12 +174,19 @@ impl SkiaItemRenderer<'_> {
         if blur == 0. && self.current_state.alpha == 1. && self.draw_sharp(text, rc, size) {
             return;
         }
-        // A changing GL glyph atlas can corrupt even stationary filtered lines.
-        // Rasterize their complete coverage independently and upload it once.
-        // Keep opacity, row travel, and the edge fade outside this cache.
+        // Keep ink independent of the GL glyph atlas. Cache clean coverage, not
+        // the animated blur. Apply the filter on the destination GPU canvas.
         if blur > 0. {
             let scale = self.scale_factor.get();
-            let pad = (text.paint_padding().get() * scale).ceil() + 2.;
+            // Reserve the full three-sigma gutter for the normal 0..3px range.
+            // Larger custom radii grow in buckets rather than on every frame.
+            let sweep = text.sweep().is_some();
+            let pad = if sweep {
+                (text.paint_padding().get() * scale).ceil()
+            } else {
+                let overhang = text.glyph_overhang().get() * scale;
+                (overhang + (blur / (3. * scale)).ceil() * 9. * scale).ceil()
+            } + 2.;
             let w = (size.width * scale).ceil() + 2. * pad;
             let h = (size.height * scale).ceil() + 2. * pad;
             if w * h <= 2_097_152. {
@@ -184,7 +195,6 @@ impl SkiaItemRenderer<'_> {
                     let _ = (
                         text.text(),
                         text.font_request(rc),
-                        text.blur_radius(),
                         text.alignment(),
                         text.wrap(),
                         text.overflow(),
@@ -206,26 +216,18 @@ impl SkiaItemRenderer<'_> {
                         self.box_shadow_cache,
                     );
                     ink.lyrics_scene = true;
-                    let mut paint = Paint::default();
-                    paint.set_image_filter(skia_safe::image_filters::blur(
-                        (blur, blur),
-                        TileMode::Decal,
-                        None,
-                        None,
-                    ));
-                    canvas.save_layer(&skia_safe::canvas::SaveLayerRec::default().paint(&paint));
-                    sharedparley::draw_text(
+                    sharedparley::draw_text_with_clip_padding(
                         &mut ink,
                         text,
                         Some(rc),
                         size,
                         Some(self.text_layout_cache),
+                        Some(LogicalLength::new(pad / scale)),
                     );
                     ink.text_bloom.finish(canvas);
-                    canvas.restore();
                     Some((PhysicalPoint::new(-pad, -pad), surface.image_snapshot()))
                 };
-                let result = if text.sweep().is_some() {
+                let result = if sweep {
                     render()
                 } else {
                     self.layer_cache.get_or_update_cache_entry_unless(rc, render, |entry| {
@@ -235,11 +237,18 @@ impl SkiaItemRenderer<'_> {
                     })
                 };
                 if let Some((origin, image)) = result {
+                    let mut paint = self.default_paint().unwrap_or_default();
+                    paint.set_image_filter(skia_safe::image_filters::blur(
+                        (blur, blur),
+                        TileMode::Decal,
+                        None,
+                        None,
+                    ));
                     self.canvas.draw_image_with_sampling_options(
                         image,
                         to_skia_point(origin),
                         skia_safe::FilterMode::Linear,
-                        self.default_paint().as_ref(),
+                        Some(&paint),
                     );
                     return;
                 }

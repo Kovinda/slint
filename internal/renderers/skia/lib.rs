@@ -1151,6 +1151,9 @@ impl Drop for SkiaRenderer {
 /// This trait represents the interface between the Skia renderer and the underlying rendering surface, such as a window
 /// with a metal layer, a wayland window with an OpenGL context, etc.
 pub trait Surface {
+    /// The current draw includes a continuously animated lyrics viewport.
+    fn mark_lyrics_frame(&self) {}
+
     /// Creates a new surface with the given window, display, and size.
     /// `transparent` selects whether the window shows what's behind it where the scene has alpha.
     fn new(

@@ -224,6 +224,18 @@ pub fn draw_text(
     size: LogicalSize,
     cache: Option<&TextLayoutCache>,
 ) {
+    draw_text_with_clip_padding(item_renderer, text, item_rc, size, cache, None)
+}
+
+/// A cached ink layer can reserve a fixed gutter independently of animated filters.
+pub fn draw_text_with_clip_padding(
+    item_renderer: &mut impl GlyphRenderer,
+    text: Pin<&dyn crate::item_rendering::RenderText>,
+    item_rc: Option<&crate::item_tree::ItemRc>,
+    size: LogicalSize,
+    cache: Option<&TextLayoutCache>,
+    clip_padding: Option<LogicalLength>,
+) {
     let max_width = size.width_length();
     let max_height = size.height_length();
 
@@ -282,9 +294,9 @@ pub fn draw_text(
             let render = if text_overflow == TextOverflow::Clip || clip_overflowing_first_line {
                 item_renderer.save_state();
 
+                let pad = clip_padding.unwrap_or_else(|| text.paint_padding()).get();
                 item_renderer.combine_clip(
-                    LogicalRect::new(LogicalPoint::default(), size)
-                        .inflate(text.paint_padding().get(), text.paint_padding().get()),
+                    LogicalRect::new(LogicalPoint::default(), size).inflate(pad, pad),
                     LogicalBorderRadius::zero(),
                 )
             } else {
