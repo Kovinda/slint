@@ -7,6 +7,7 @@ use skia_safe::Paint;
 
 #[derive(Default)]
 pub(crate) struct Buffers {
+    pub(super) artwork: super::artwork::ArtworkCache,
     viewport: Option<skia_safe::Surface>,
     sharp: Option<skia_safe::Surface>,
 }
@@ -29,7 +30,7 @@ impl SkiaItemRenderer<'_> {
         let dimensions = (w.ceil() as i32, h.ceil() as i32);
         let target = self.lyrics_targets.get_or_update_cache_entry(rc, Default::default);
         let mut buffers = target.borrow_mut();
-        let Buffers { viewport: slot, sharp } = &mut *buffers;
+        let Buffers { viewport: slot, sharp, .. } = &mut *buffers;
         if slot.as_ref().is_none_or(|s| (s.width(), s.height()) != dimensions) {
             let info = skia_safe::ImageInfo::new_n32_premul(dimensions, None);
             *slot = self.canvas.new_surface(&info, None);

@@ -309,6 +309,28 @@ fn declaration(
         "letter-spacing" => ("letter-spacing", length()?),
         "border-width" => ("border-width", length()?),
         "border-radius" => ("border-radius", length()?),
+        "blur-radius" => ("blur-radius", length()?),
+        "spread" => ("spread", length()?),
+        "opacity" | "saturation" | "fade-start" | "fade-end" => {
+            let percent = source.strip_suffix('%');
+            let number = percent
+                .unwrap_or(source)
+                .trim()
+                .parse::<f32>()
+                .map_err(|_| "expected a number or percentage")?;
+            let value = if percent.is_some() { number / 100. } else { number };
+            let max = if property == "saturation" { 3. } else { 1. };
+            if !(0.0..=max).contains(&value) {
+                return Err("artwork property outside the supported range");
+            }
+            let key = match property {
+                "opacity" => "opacity",
+                "saturation" => "saturation",
+                "fade-start" => "fade-start",
+                _ => "fade-end",
+            };
+            (key, Value::Length(value))
+        }
         "padding" => ("padding", length()?),
         "gap" | "spacing" => ("spacing", length()?),
         "width" => ("width", length()?),

@@ -2669,6 +2669,17 @@ fn build(l: &mut Loader) {
         in property <bool> cache-rendering-hint;
         in property <bool> wraps-backdrop-blur;
         in property <bool> lyrics-scene;
+        in property <float> ambient-opacity;
+        in property <float> ambient-radius;
+        in property <float> ambient-spread;
+        in property <float> ambient-saturation;
+        in property <float> bleed-opacity;
+        in property <float> bleed-radius;
+        in property <float> bleed-start;
+        in property <float> bleed-end;
+        in property <float> backdrop-opacity;
+        in property <float> backdrop-radius;
+        in property <float> backdrop-saturation;
         in property <int> reveal-mode;
         in property <float> reveal-progress;
         in property <float> reveal-phase;
@@ -2681,6 +2692,12 @@ fn build(l: &mut Loader) {
         /// Composite the text children as one animated, edge-faded scene on Skia.
         @expands_to_parent_geometry @constant_layout_info(1.)
         LyricsCanvas: Layer
+    }
+
+    element! {
+        /// Blend a cover with its ambient light, blurred foot and backdrop on Skia.
+        @expands_to_parent_geometry @constant_layout_info(1.)
+        ArtworkLayer: Layer
     }
 
     element! {
