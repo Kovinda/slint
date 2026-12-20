@@ -26,6 +26,7 @@ use i_slint_core::{Brush, Color, SharedString};
 use skia_safe::{Matrix, TileMode};
 
 mod lyrics_canvas;
+pub(crate) type LyricsTargets = ItemCache<std::rc::Rc<std::cell::RefCell<lyrics_canvas::Buffers>>>;
 
 pub type SkiaBoxShadowCache = BoxShadowCache<skia_safe::Image>;
 
@@ -44,6 +45,7 @@ pub struct SkiaItemRenderer<'a> {
     current_state: RenderState,
     image_cache: &'a ItemCache<Option<skia_safe::Image>>,
     layer_cache: &'a ItemCache<Option<(PhysicalPoint, skia_safe::Image)>>,
+    lyrics_targets: &'a LyricsTargets,
     path_cache: &'a ItemCache<Option<(Vector2D<f32, PhysicalPx>, skia_safe::Path)>>,
     text_layout_cache: &'a sharedparley::TextLayoutCache,
     box_shadow_cache: &'a SkiaBoxShadowCache,
@@ -54,6 +56,7 @@ pub struct SkiaItemRenderer<'a> {
     flow_samples: Vec<(usize, f32, f32, f32)>,
     text_blur: f32,
     lyrics_scene: bool,
+    sharp_tile: Option<skia_safe::Surface>,
     text_bloom: super::text_bloom::TextBloom,
 }
 
@@ -70,6 +73,7 @@ impl<'a> SkiaItemRenderer<'a> {
         surface: Option<&'a dyn crate::Surface>,
         image_cache: &'a ItemCache<Option<skia_safe::Image>>,
         layer_cache: &'a ItemCache<Option<(PhysicalPoint, skia_safe::Image)>>,
+        lyrics_targets: &'a LyricsTargets,
         path_cache: &'a ItemCache<Option<(Vector2D<f32, PhysicalPx>, skia_safe::Path)>>,
         text_layout_cache: &'a sharedparley::TextLayoutCache,
         box_shadow_cache: &'a SkiaBoxShadowCache,
@@ -82,6 +86,7 @@ impl<'a> SkiaItemRenderer<'a> {
             flow_samples: Vec::new(),
             text_blur: 0.0,
             lyrics_scene: false,
+            sharp_tile: None,
             text_bloom: Default::default(),
             canvas,
             scale_factor: ScaleFactor::new(window.scale_factor()),
@@ -94,6 +99,7 @@ impl<'a> SkiaItemRenderer<'a> {
             },
             image_cache,
             layer_cache,
+            lyrics_targets,
             path_cache,
             text_layout_cache,
             box_shadow_cache,
@@ -803,6 +809,7 @@ impl ItemRenderer for SkiaItemRenderer<'_> {
                         self.surface,
                         self.image_cache,
                         self.layer_cache,
+                        self.lyrics_targets,
                         self.path_cache,
                         self.text_layout_cache,
                         self.box_shadow_cache,
@@ -1244,6 +1251,9 @@ impl ItemRenderer for SkiaItemRenderer<'_> {
         if layer_item.lyrics_scene() && self.draw_lyrics_scene(layer_item, self_rc, size) {
             return RenderingResult::ContinueRenderingWithoutChildren;
         }
+        if !layer_item.lyrics_scene() && !self.lyrics_scene {
+            self.lyrics_targets.release(self_rc);
+        }
         // A cached layer would hide the backdrop from the blur, see `visit_opacity`.
         if layer_item.cache_rendering_hint() && !layer_item.wraps_backdrop_blur() {
             self.render_and_blend_layer(self_rc)
@@ -1290,6 +1300,7 @@ impl<'a> LayerRenderer<'a> for SkiaItemRenderer<'a> {
             self.surface,
             self.image_cache,
             self.layer_cache,
+            self.lyrics_targets,
             self.path_cache,
             self.text_layout_cache,
             self.box_shadow_cache,
@@ -1455,7 +1466,9 @@ impl GlyphRenderer for SkiaItemRenderer<'_> {
         };
         let mut font = skia_safe::Font::from_typeface(type_face, font_size.get());
         font.set_subpixel(true);
-        if self.text_paint_effects.as_ref().is_some_and(|fx| fx.flow_motion.is_some()) {
+        if self.lyrics_scene
+            || self.text_paint_effects.as_ref().is_some_and(|fx| fx.flow_motion.is_some())
+        {
             // A sung cluster moves by only a few pixels over the whole lift.
             font.set_baseline_snap(false).set_hinting(skia_safe::FontHinting::None);
         }

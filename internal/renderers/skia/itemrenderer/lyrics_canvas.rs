@@ -2,7 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
 
 use super::*;
-use skia_safe::{Paint, Rect};
+use skia_safe::Paint;
+
+#[derive(Default)]
+pub(crate) struct Buffers {
+    viewport: Option<skia_safe::Surface>,
+    sharp: Option<skia_safe::Surface>,
+}
 
 impl SkiaItemRenderer<'_> {
     // Keep normal item traversal for clipping, shaped text, and binding dependencies.
@@ -19,8 +25,15 @@ impl SkiaItemRenderer<'_> {
         if !(w > 0. && h > 0. && w.ceil() * h.ceil() <= 4_194_304.) {
             return false;
         }
-        let info = skia_safe::ImageInfo::new_n32_premul((w.ceil() as i32, h.ceil() as i32), None);
-        let Some(mut surface) = self.canvas.new_surface(&info, None) else { return false };
+        let dimensions = (w.ceil() as i32, h.ceil() as i32);
+        let target = self.lyrics_targets.get_or_update_cache_entry(rc, Default::default);
+        let mut buffers = target.borrow_mut();
+        let Buffers { viewport: slot, sharp } = &mut *buffers;
+        if slot.as_ref().is_none_or(|s| (s.width(), s.height()) != dimensions) {
+            let info = skia_safe::ImageInfo::new_n32_premul(dimensions, None);
+            *slot = self.canvas.new_surface(&info, None);
+        }
+        let Some(surface) = slot.as_mut() else { return false };
         let canvas = surface.canvas();
         canvas.clear(skia_safe::Color::TRANSPARENT);
         let mut scene = SkiaItemRenderer::new(
@@ -29,17 +42,20 @@ impl SkiaItemRenderer<'_> {
             self.surface,
             self.image_cache,
             self.layer_cache,
+            self.lyrics_targets,
             self.path_cache,
             self.text_layout_cache,
             self.box_shadow_cache,
         );
         scene.lyrics_scene = true;
+        scene.sharp_tile = sharp.take();
         i_slint_core::item_rendering::render_item_children(
             &mut scene,
             rc.item_tree(),
             rc.index() as isize,
             &WindowInner::from_pub(self.window).window_adapter(),
         );
+        *sharp = scene.sharp_tile.take();
         let top = (layer.fade_top_depth().get() * scale).clamp(0., h / 2.);
         let bottom = (layer.fade_bottom_depth().get() * scale).clamp(0., h / 2.);
         if top > 0. || bottom > 0. {
@@ -77,6 +93,73 @@ impl SkiaItemRenderer<'_> {
         true
     }
 
+    // Resolve sharp ink at exactly two samples per device axis. Include the
+    // fractional offset in the glyph transform, not a second image resampling.
+    fn draw_sharp(&mut self, text: Pin<&dyn RenderText>, rc: &ItemRc, size: LogicalSize) -> bool {
+        let matrix = self.canvas.local_to_device_as_3x3();
+        let zoom = matrix.scale_x();
+        if !(0.5..=2.).contains(&zoom)
+            || zoom != matrix.scale_y()
+            || matrix.skew_x() != 0.
+            || matrix.skew_y() != 0.
+        {
+            return false;
+        }
+        let offset = matrix.map_point(skia_safe::Point::default());
+        let scale = self.scale_factor.get();
+        let pad = (text.paint_padding().get() * scale * zoom).ceil() + 2.;
+        let x = pad + offset.x - offset.x.floor();
+        let y = pad + offset.y - offset.y.floor();
+        let w = (size.width * scale * zoom + pad * 2. + 2.).ceil() * 2.;
+        let h = (size.height * scale * zoom + pad * 2. + 2.).ceil() * 2.;
+        if !(w * h <= 1_048_576.) {
+            return false;
+        }
+        let (mut width, mut height) = (w as i32, h as i32);
+        if let Some(tile) = self.sharp_tile.as_ref() {
+            if width.max(tile.width()).saturating_mul(height.max(tile.height())) <= 1_048_576 {
+                width = width.max(tile.width());
+                height = height.max(tile.height());
+            }
+        }
+        if self.sharp_tile.as_ref().is_none_or(|s| s.width() != width || s.height() != height) {
+            let info = skia_safe::ImageInfo::new_n32_premul((width, height), None);
+            self.sharp_tile = self.canvas.new_surface(&info, None);
+        }
+        let Some(tile) = self.sharp_tile.as_mut() else { return false };
+        let canvas = tile.canvas();
+        canvas.clear(skia_safe::Color::TRANSPARENT);
+        let state = canvas.save();
+        canvas.translate((2. * x, 2. * y));
+        canvas.scale((zoom * 2., zoom * 2.));
+        let mut ink = SkiaItemRenderer::new(
+            canvas,
+            self.window,
+            self.surface,
+            self.image_cache,
+            self.layer_cache,
+            self.lyrics_targets,
+            self.path_cache,
+            self.text_layout_cache,
+            self.box_shadow_cache,
+        );
+        ink.lyrics_scene = true;
+        sharedparley::draw_text(&mut ink, text, Some(rc), size, Some(self.text_layout_cache));
+        canvas.restore_to_count(state);
+        // Bloom uses the same shaped positions but doesn't filter the sharp ink.
+        ink.text_bloom.finish(self.canvas);
+        let state = self.canvas.save();
+        self.canvas.scale((0.5 / zoom, 0.5 / zoom));
+        self.canvas.draw_image_with_sampling_options(
+            tile.image_snapshot(),
+            (-2. * x, -2. * y),
+            skia_safe::FilterMode::Linear,
+            None,
+        );
+        self.canvas.restore_to_count(state);
+        true
+    }
+
     pub(super) fn draw_scene_label(
         &mut self,
         text: Pin<&dyn RenderText>,
@@ -84,30 +167,87 @@ impl SkiaItemRenderer<'_> {
         size: LogicalSize,
         blur: f32,
     ) {
-        // Filter a complete line, not the individual glyphs in the font atlas.
-        if blur > 0. {
-            let pad = (blur * 3.).ceil() + 1.;
-            let bounds = Rect::from_xywh(
-                -pad,
-                -pad,
-                size.width * self.scale_factor.get() + 2. * pad,
-                size.height * self.scale_factor.get() + 2. * pad,
-            );
-            let mut paint = Paint::default();
-            paint.set_image_filter(skia_safe::image_filters::blur(
-                (blur, blur),
-                TileMode::Decal,
-                None,
-                None,
-            ));
-            self.canvas.save_layer(
-                &skia_safe::canvas::SaveLayerRec::default().bounds(&bounds).paint(&paint),
-            );
+        if blur == 0. && self.current_state.alpha == 1. && self.draw_sharp(text, rc, size) {
+            return;
         }
+        // A changing GL glyph atlas can corrupt even stationary filtered lines.
+        // Rasterize their complete coverage independently and upload it once.
+        // Keep opacity, row travel, and the edge fade outside this cache.
+        if blur > 0. {
+            let scale = self.scale_factor.get();
+            let pad = (text.paint_padding().get() * scale).ceil() + 2.;
+            let w = (size.width * scale).ceil() + 2. * pad;
+            let h = (size.height * scale).ceil() + 2. * pad;
+            if w * h <= 2_097_152. {
+                let render = || {
+                    // Shaping can hit its own cache. Track input changes here too.
+                    let _ = (
+                        text.text(),
+                        text.font_request(rc),
+                        text.blur_radius(),
+                        text.alignment(),
+                        text.wrap(),
+                        text.overflow(),
+                        text.color(),
+                    );
+                    let mut surface = skia_safe::surfaces::raster_n32_premul((w as i32, h as i32))?;
+                    let canvas = surface.canvas();
+                    canvas.clear(skia_safe::Color::TRANSPARENT);
+                    canvas.translate((pad, pad));
+                    let mut ink = SkiaItemRenderer::new(
+                        canvas,
+                        self.window,
+                        None,
+                        self.image_cache,
+                        self.layer_cache,
+                        self.lyrics_targets,
+                        self.path_cache,
+                        self.text_layout_cache,
+                        self.box_shadow_cache,
+                    );
+                    ink.lyrics_scene = true;
+                    let mut paint = Paint::default();
+                    paint.set_image_filter(skia_safe::image_filters::blur(
+                        (blur, blur),
+                        TileMode::Decal,
+                        None,
+                        None,
+                    ));
+                    canvas.save_layer(&skia_safe::canvas::SaveLayerRec::default().paint(&paint));
+                    sharedparley::draw_text(
+                        &mut ink,
+                        text,
+                        Some(rc),
+                        size,
+                        Some(self.text_layout_cache),
+                    );
+                    ink.text_bloom.finish(canvas);
+                    canvas.restore();
+                    Some((PhysicalPoint::new(-pad, -pad), surface.image_snapshot()))
+                };
+                let result = if text.sweep().is_some() {
+                    render()
+                } else {
+                    self.layer_cache.get_or_update_cache_entry_unless(rc, render, |entry| {
+                        entry.as_ref().is_none_or(|(origin, img)| {
+                            origin.x != -pad || img.width() != w as i32 || img.height() != h as i32
+                        })
+                    })
+                };
+                if let Some((origin, image)) = result {
+                    self.canvas.draw_image_with_sampling_options(
+                        image,
+                        to_skia_point(origin),
+                        skia_safe::FilterMode::Linear,
+                        self.default_paint().as_ref(),
+                    );
+                    return;
+                }
+            }
+        }
+        self.text_blur = blur;
         sharedparley::draw_text(self, text, Some(rc), size, Some(self.text_layout_cache));
         self.text_bloom.finish(self.canvas);
-        if blur > 0. {
-            self.canvas.restore();
-        }
+        self.text_blur = 0.;
     }
 }

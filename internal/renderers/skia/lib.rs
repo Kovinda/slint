@@ -437,6 +437,7 @@ pub struct SkiaRenderer {
     has_rendering_notifier: Cell<bool>,
     image_cache: ItemCache<Option<skia_safe::Image>>,
     layer_cache: ItemCache<Option<(PhysicalPoint, skia_safe::Image)>>,
+    lyrics_targets: itemrenderer::LyricsTargets,
     path_cache: ItemCache<Option<(Vector2D<f32, PhysicalPx>, skia_safe::Path)>>,
     box_shadow_cache: itemrenderer::SkiaBoxShadowCache,
     text_layout_cache: sharedparley::TextLayoutCache,
@@ -487,6 +488,7 @@ impl SkiaRenderer {
             has_rendering_notifier: Default::default(),
             image_cache: Default::default(),
             layer_cache: Default::default(),
+            lyrics_targets: Default::default(),
             path_cache: Default::default(),
             box_shadow_cache: Default::default(),
             text_layout_cache: Default::default(),
@@ -625,6 +627,7 @@ impl SkiaRenderer {
     fn clear_graphics_caches(&self) {
         self.image_cache.clear_all();
         self.layer_cache.clear_all();
+        self.lyrics_targets.clear_all();
         self.path_cache.clear_all();
         self.box_shadow_cache.clear();
         self.text_layout_cache.clear_all();
@@ -828,6 +831,7 @@ impl SkiaRenderer {
         let window_adapter = window_inner.window_adapter();
 
         self.image_cache.clear_cache_if_scale_factor_changed(window);
+        self.lyrics_targets.clear_cache_if_scale_factor_changed(window);
         self.path_cache.clear_cache_if_scale_factor_changed(window);
         self.box_shadow_cache.clear_cache_if_scale_factor_changed(window);
 
@@ -837,6 +841,7 @@ impl SkiaRenderer {
             surface,
             &self.image_cache,
             &self.layer_cache,
+            &self.lyrics_targets,
             &self.path_cache,
             &self.text_layout_cache,
             &self.box_shadow_cache,
@@ -1044,6 +1049,7 @@ impl i_slint_core::renderer::RendererSealed for SkiaRenderer {
     ) -> Result<(), i_slint_core::platform::PlatformError> {
         self.image_cache.component_destroyed(component);
         self.layer_cache.component_destroyed(component);
+        self.lyrics_targets.component_destroyed(component);
         self.path_cache.component_destroyed(component);
         self.text_layout_cache.component_destroyed(component);
 
