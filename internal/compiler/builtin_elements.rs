@@ -2669,6 +2669,10 @@ fn build(l: &mut Loader) {
         in property <bool> cache-rendering-hint;
         in property <bool> wraps-backdrop-blur;
         in property <bool> lyrics-scene;
+        in property <int> reveal-mode;
+        in property <float> reveal-progress;
+        in property <float> reveal-phase;
+        in property <color> reveal-glow;
         in property <length> fade-top-depth;
         in property <length> fade-bottom-depth;
     } }
@@ -2677,6 +2681,12 @@ fn build(l: &mut Loader) {
         /// Composite the text children as one animated, edge-faded scene on Skia.
         @expands_to_parent_geometry @constant_layout_info(1.)
         LyricsCanvas: Layer
+    }
+
+    element! {
+        /// Apply a progressive sweep or wave to the composited children on Skia.
+        @expands_to_parent_geometry @constant_layout_info(1.)
+        RevealLayer: Layer
     }
 
     element! {

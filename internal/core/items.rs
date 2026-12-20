@@ -995,6 +995,10 @@ declare_item_vtable! {
 /// The Layer Item is not meant to be used directly by the .slint code, instead, the `layer: xxx` property should be used
 pub struct Layer {
     pub lyrics_scene: Property<bool>,
+    pub reveal_mode: Property<i32>,
+    pub reveal_progress: Property<f32>,
+    pub reveal_phase: Property<f32>,
+    pub reveal_glow: Property<Color>,
     pub fade_top_depth: Property<LogicalLength>,
     pub fade_bottom_depth: Property<LogicalLength>,
     pub cache_rendering_hint: Property<bool>,

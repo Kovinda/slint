@@ -26,6 +26,7 @@ use i_slint_core::{Brush, Color, SharedString};
 use skia_safe::{Matrix, TileMode};
 
 mod lyrics_canvas;
+mod reveal;
 pub(crate) type LyricsTargets = ItemCache<std::rc::Rc<std::cell::RefCell<lyrics_canvas::Buffers>>>;
 
 pub type SkiaBoxShadowCache = BoxShadowCache<skia_safe::Image>;
@@ -1248,6 +1249,9 @@ impl ItemRenderer for SkiaItemRenderer<'_> {
         self_rc: &ItemRc,
         size: LogicalSize,
     ) -> RenderingResult {
+        if layer_item.reveal_mode() != 0 && self.draw_reveal(layer_item, self_rc, size) {
+            return RenderingResult::ContinueRenderingWithoutChildren;
+        }
         if layer_item.lyrics_scene() && self.draw_lyrics_scene(layer_item, self_rc, size) {
             return RenderingResult::ContinueRenderingWithoutChildren;
         }
