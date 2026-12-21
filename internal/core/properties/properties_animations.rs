@@ -399,14 +399,35 @@ impl<T: InterpolatedPropertyValue + Clone, A: Fn() -> AnimationDetail> BindingCa
             AnimatedBindingState::ShouldStart => {
                 let mut animation_data = self.animation_data.borrow_mut();
 
-                // Since `mark_dirty` fires when dependencies of `original_binding` changes
-                // if the change doesn't actually affect the computed value, it shouldn't restart
-                // the animation
+                // `mark_dirty` fires when dependencies of `original_binding` change.
+                // If the computed value is unchanged, don't restart the animation,
+                // and don't start one from the current value to itself.
                 let previous_to_value = animation_data.to_value.clone();
                 let mut new_to_value = T::default();
                 // Safety: `new_to_value` is a valid mutable reference matching the
                 // original binding's value type
                 unsafe { self.original_binding.update(&mut new_to_value as *mut T) };
+
+                // A completed animation has already applied its map and direction.
+                // Re-sampling it would subscribe this binding to the clock again.
+                if matches!(animation_data.state, AnimationState::Done { .. })
+                    && previous_to_value.as_ref() == Some(&new_to_value)
+                {
+                    self.state.set(AnimatedBindingState::NotAnimating);
+                    return BindingResult::KeepBinding;
+                }
+
+                if previous_to_value.as_ref() != Some(&new_to_value)
+                    && animation_data.apply_map(new_to_value.clone())
+                        == animation_data.apply_map(value.clone())
+                {
+                    animation_data.to_value = Some(new_to_value);
+                    animation_data.from_value = value.clone();
+                    animation_data.state = AnimationState::Done { iteration_count: 0 };
+                    self.state.set(AnimatedBindingState::NotAnimating);
+                    return BindingResult::KeepBinding;
+                }
+
                 animation_data.to_value = Some(new_to_value);
 
                 if animation_data.to_value != previous_to_value {
@@ -1426,6 +1447,186 @@ mod animation_tests {
         // After more than DURATION worth of real time has elapsed, the animation should
         // have completed regardless of the unrelated per-frame writes to `row.0`.
         assert_eq!(get_prop_value(&compo.width), 200);
+    }
+
+    #[test]
+    fn properties_test_idle_binding_does_not_follow_clock() {
+        let compo = Component::new_test_component();
+        let weak = PinWeak::downgrade(compo.clone());
+        compo.width.set_animated_binding(
+            move || get_prop_value(&weak.upgrade().unwrap().feed_property) / 10,
+            || (PropertyAnimation { duration: 100, iteration_count: 1., ..Default::default() }, None),
+        );
+        let start = crate::animations::current_tick();
+        let tick = |ms| {
+            crate::animations::CURRENT_ANIMATION_DRIVER.with(|driver| {
+                driver.update_animations(start + std::time::Duration::from_millis(ms))
+            });
+        };
+        assert_eq!(get_prop_value(&compo.width), 0);
+        let tracker = Box::pin(PropertyTracker::<false>::default());
+        let observed = || tracker.as_ref().evaluate(|| get_prop_value(&compo.width));
+        compo.feed_property.set(1);
+        assert_eq!(observed(), 0);
+        tick(10);
+        assert!(!tracker.is_dirty());
+        compo.feed_property.set(100);
+        assert_eq!(get_prop_value(&compo.width), 0);
+        tick(60);
+        assert_eq!(get_prop_value(&compo.width), 5);
+        tick(120);
+        assert_eq!(get_prop_value(&compo.width), 10);
+        compo.feed_property.set(101);
+        assert_eq!(observed(), 10);
+        tick(140);
+        assert!(!tracker.is_dirty());
+    }
+
+    #[test]
+    fn properties_test_animation_binding_retargeted_to_current_value() {
+        #[derive(Default)]
+        struct Component {
+            width: Property<i32>,
+            target: Property<i32>,
+        }
+
+        let compo = Rc::pin(Component::default());
+
+        let animation_details = PropertyAnimation {
+            duration: DURATION.as_millis() as _,
+            iteration_count: 1.,
+            ..PropertyAnimation::default()
+        };
+
+        let w = PinWeak::downgrade(compo.clone());
+        compo.width.set_animated_binding(
+            move || get_prop_value(&w.upgrade().unwrap().target),
+            move || (animation_details.clone(), None),
+        );
+
+        compo.target.set(40);
+        assert_eq!(get_prop_value(&compo.width), 40);
+
+        let start_time = crate::animations::current_tick();
+        compo.target.set(200);
+        assert_eq!(get_prop_value(&compo.width), 40);
+        crate::animations::CURRENT_ANIMATION_DRIVER
+            .with(|driver| driver.update_animations(start_time + DURATION / 2));
+        assert_eq!(get_prop_value(&compo.width), 120);
+
+        // The new target is the value shown now: the running animation stops.
+        compo.target.set(120);
+        crate::animations::CURRENT_ANIMATION_DRIVER
+            .with(|driver| driver.update_animations(start_time + DURATION / 2 + DURATION / 4));
+        assert_eq!(get_prop_value(&compo.width), 120);
+        assert!(
+            !crate::animations::CURRENT_ANIMATION_DRIVER
+                .with(|driver| driver.has_active_animations()),
+            "a target equal to the current value must not animate"
+        );
+
+        // A different target animates again, from the value it had.
+        let change_time = start_time + DURATION / 2 + DURATION / 4;
+        compo.target.set(200);
+        assert_eq!(get_prop_value(&compo.width), 120);
+        crate::animations::CURRENT_ANIMATION_DRIVER
+            .with(|driver| driver.update_animations(change_time + DURATION / 2));
+        assert_eq!(get_prop_value(&compo.width), 160);
+        crate::animations::CURRENT_ANIMATION_DRIVER
+            .with(|driver| driver.update_animations(change_time + DURATION));
+        assert_eq!(get_prop_value(&compo.width), 200);
+    }
+
+    #[test]
+    fn properties_test_reverse_animation_retargeted_to_current_value() {
+        #[derive(Default)]
+        struct Component {
+            width: Property<i32>,
+            target: Property<i32>,
+            unrelated: Property<i32>,
+        }
+
+        let compo = Rc::pin(Component::default());
+
+        let animation_details = PropertyAnimation {
+            duration: DURATION.as_millis() as _,
+            iteration_count: 1.,
+            direction: AnimationDirection::Reverse,
+            ..PropertyAnimation::default()
+        };
+
+        let w = PinWeak::downgrade(compo.clone());
+        compo.width.set_animated_binding(
+            move || {
+                let compo = w.upgrade().unwrap();
+                get_prop_value(&compo.unrelated);
+                get_prop_value(&compo.target)
+            },
+            move || (animation_details.clone(), None),
+        );
+
+        compo.target.set(40);
+        assert_eq!(get_prop_value(&compo.width), 40);
+
+        let start_time = crate::animations::current_tick();
+        compo.target.set(200);
+        get_prop_value(&compo.width);
+        crate::animations::CURRENT_ANIMATION_DRIVER
+            .with(|driver| driver.update_animations(start_time + DURATION / 2));
+        assert_eq!(get_prop_value(&compo.width), 120);
+
+        compo.target.set(120);
+        assert_eq!(get_prop_value(&compo.width), 120);
+
+        // A dependency change that keeps the target must keep the value it settled on.
+        compo.unrelated.set(1);
+        crate::animations::CURRENT_ANIMATION_DRIVER
+            .with(|driver| driver.update_animations(start_time + DURATION));
+        assert_eq!(get_prop_value(&compo.width), 120);
+    }
+
+    #[test]
+    fn properties_test_mapped_animation_retargeted_to_shown_value() {
+        #[derive(Default)]
+        struct Component {
+            width: Property<f32>,
+            target: Property<f32>,
+        }
+
+        let compo = Rc::pin(Component::default());
+
+        let animation_details = PropertyAnimation {
+            duration: DURATION.as_millis() as _,
+            iteration_count: 1.,
+            ..PropertyAnimation::default()
+        };
+
+        let w = PinWeak::downgrade(compo.clone());
+        compo.width.set_animated_binding_with_map(
+            move || get_prop_value(&w.upgrade().unwrap().target),
+            move || (animation_details.clone(), None),
+            |v: f32| v.round(),
+        );
+
+        compo.target.set(40.);
+        assert_eq!(get_prop_value(&compo.width), 40.);
+
+        let start_time = crate::animations::current_tick();
+        compo.target.set(200.);
+        get_prop_value(&compo.width);
+        crate::animations::CURRENT_ANIMATION_DRIVER
+            .with(|driver| driver.update_animations(start_time + DURATION / 2));
+        assert_eq!(get_prop_value(&compo.width), 120.);
+
+        // The new target maps to the value shown now: nothing is left to animate.
+        compo.target.set(120.3);
+        crate::animations::CURRENT_ANIMATION_DRIVER
+            .with(|driver| driver.update_animations(start_time + DURATION / 2 + DURATION / 4));
+        assert_eq!(get_prop_value(&compo.width), 120.);
+        assert!(
+            !crate::animations::CURRENT_ANIMATION_DRIVER
+                .with(|driver| driver.has_active_animations())
+        );
     }
 
     #[test]
