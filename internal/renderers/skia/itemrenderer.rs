@@ -26,6 +26,7 @@ use i_slint_core::{Brush, Color, SharedString};
 use skia_safe::{Matrix, TileMode};
 
 mod artwork;
+mod artwork_mesh;
 mod lyrics_canvas;
 mod reveal;
 mod wave_track;
@@ -1251,6 +1252,9 @@ impl ItemRenderer for SkiaItemRenderer<'_> {
         self_rc: &ItemRc,
         size: LogicalSize,
     ) -> RenderingResult {
+        if layer_item.mesh_aspect() > 0. && self.draw_artwork_mesh(layer_item, self_rc, size) {
+            return RenderingResult::ContinueRenderingWithoutChildren;
+        }
         if (layer_item.ambient_opacity() > 0.
             || layer_item.bleed_opacity() > 0.
             || layer_item.backdrop_opacity() > 0.)

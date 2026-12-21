@@ -16,6 +16,7 @@ uniform float4 cover;
 uniform float4 panel;
 uniform float4 levels;
 uniform float4 limits;
+uniform float joinStrength;
 
 half4 tint(half4 c, float sat) {
     half lum = dot(c.rgb, half3(0.2126, 0.7152, 0.0722));
@@ -51,7 +52,8 @@ half4 main(float2 p) {
                     * (1.0-smoothstep(limits.y-0.10,limits.y+0.85,uv.y));
         base = over(diffuse*(0.72*levels.y*trail*sides*falloff),base);
     }
-    return over(sharpColor,base);
+    // Dissolve the foreground into the shared spatial field on its right.
+    return over(sharpColor,base) * (1.0 - joinStrength * smoothstep(0.75,1.0,pos.x));
 }
 "#;
 
@@ -210,8 +212,9 @@ impl SkiaItemRenderer<'_> {
                 layer.bleed_end().clamp(start + 0.01, 1.),
                 layer.ambient_saturation(),
                 layer.backdrop_saturation(),
+                layer.mesh_join().clamp(0., 1.),
             ];
-            let mut bytes = [0_u8; 64];
+            let mut bytes = [0_u8; 68];
             for (dest, value) in bytes.chunks_exact_mut(4).zip(values) {
                 dest.copy_from_slice(&value.to_ne_bytes());
             }

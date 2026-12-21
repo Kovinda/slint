@@ -2680,6 +2680,15 @@ fn build(l: &mut Loader) {
         in property <float> backdrop-opacity;
         in property <float> backdrop-radius;
         in property <float> backdrop-saturation;
+        in property <image> mesh-source;
+        in property <length> mesh-left;
+        in property <length> mesh-top;
+        in property <length> mesh-width;
+        in property <length> mesh-height;
+        in property <float> mesh-aspect;
+        in property <float> mesh-phase;
+        in property <float> mesh-flow;
+        in property <float> mesh-join;
         in property <float> wave-phase;
         in property <float> wave-strength;
         in property <float> wave-progress;
@@ -2702,6 +2711,12 @@ fn build(l: &mut Loader) {
         /// Blend a cover with its ambient light, blurred foot and backdrop on Skia.
         @expands_to_parent_geometry @constant_layout_info(1.)
         ArtworkLayer: Layer
+    }
+
+    element! {
+        /// Extend a spatial color grid beyond a cropped image on Skia.
+        @expands_to_parent_geometry @constant_layout_info(1.)
+        ArtworkMesh: Layer
     }
 
     element! {
