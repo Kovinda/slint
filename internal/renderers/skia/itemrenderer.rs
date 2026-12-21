@@ -28,6 +28,7 @@ use skia_safe::{Matrix, TileMode};
 mod artwork;
 mod lyrics_canvas;
 mod reveal;
+mod wave_track;
 pub(crate) type LyricsTargets = ItemCache<std::rc::Rc<std::cell::RefCell<lyrics_canvas::Buffers>>>;
 
 pub type SkiaBoxShadowCache = BoxShadowCache<skia_safe::Image>;
@@ -1255,6 +1256,9 @@ impl ItemRenderer for SkiaItemRenderer<'_> {
             || layer_item.backdrop_opacity() > 0.)
             && self.draw_artwork(layer_item, self_rc, size)
         {
+            return RenderingResult::ContinueRenderingWithoutChildren;
+        }
+        if layer_item.wave_strength() > 0. && self.draw_wave_track(layer_item, size) {
             return RenderingResult::ContinueRenderingWithoutChildren;
         }
         if layer_item.reveal_mode() != 0 && self.draw_reveal(layer_item, self_rc, size) {

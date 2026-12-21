@@ -2680,6 +2680,10 @@ fn build(l: &mut Loader) {
         in property <float> backdrop-opacity;
         in property <float> backdrop-radius;
         in property <float> backdrop-saturation;
+        in property <float> wave-phase;
+        in property <float> wave-strength;
+        in property <float> wave-progress;
+        in property <brush> wave-ink;
         in property <int> reveal-mode;
         in property <float> reveal-progress;
         in property <float> reveal-phase;
@@ -2704,6 +2708,12 @@ fn build(l: &mut Loader) {
         /// Apply a progressive sweep or wave to the composited children on Skia.
         @expands_to_parent_geometry @constant_layout_info(1.)
         RevealLayer: Layer
+    }
+
+    element! {
+        /// Draw forward travelling crests above a seek rail on Skia.
+        @expands_to_parent_geometry @constant_layout_info(1.)
+        WaveTrack: Layer
     }
 
     element! {
