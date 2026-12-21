@@ -8,6 +8,7 @@ use skia_safe::Paint;
 #[derive(Default)]
 pub(crate) struct Buffers {
     pub(super) artwork: super::artwork::ArtworkCache,
+    pub(super) field: Option<Box<super::artwork_mesh::FieldCache>>,
     viewport: Option<skia_safe::Surface>,
     sharp: Option<skia_safe::Surface>,
 }

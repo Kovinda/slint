@@ -69,14 +69,14 @@ pub(super) struct ArtworkCache {
 }
 
 #[derive(Default)]
-struct Blur {
+pub(super) struct Blur {
     surface: Option<Surface>,
     snapshot: Option<Image>,
     sigma: f32,
 }
 
 impl Blur {
-    fn render(
+    pub(super) fn render(
         &mut self,
         src: &Image,
         sigma: f32,

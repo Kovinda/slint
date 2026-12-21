@@ -4,20 +4,22 @@ use super::*;
 use skia_safe::{Data, FilterMode, RuntimeEffect};
 use std::cell::OnceCell;
 
-// Only the small spatial grid is uploaded. Keep the field fixed in cover
-// coordinates while the window reveals more of the scene.
+// Use the spatial grid for color fields and the prepared thumbnail for
+// photographic styles. Never sample desktop pixels or foreground glyphs.
 const SOURCE: &str = r#"
 uniform shader grid;
 uniform float4 cover;
 uniform float4 params; // aspect, phase, flow, spatial anchoring
 uniform float2 dims;
+uniform float2 size;
+uniform float4 effect; // style, saturation, softness, signed feather
 
 half4 sampleGrid(float2 uv) {
     float2 px = clamp(uv, 0.0, 1.0) * dims - 0.5;
     return grid.eval(floor(px) + 0.5 + smoothstep(0.0, 1.0, fract(px)));
 }
 
-half4 main(float2 p) {
+half4 spatial(float2 p) {
     float2 uv = (p - cover.xy) / cover.zw;
     float ratio = cover.z / (cover.w * params.x);
     float2 crop = min(float2(ratio, 1.0 / ratio), float2(1.0));
@@ -33,7 +35,7 @@ half4 main(float2 p) {
     field += params.z * drift * 0.15;
     field = 1.0 - abs(mod(field, 2.0) - 1.0);
     float2 uv2 = mix(seam, field, reach);
-    float blur = 0.035 + reach * 0.065;
+    float blur = (0.035 + reach * 0.065) * effect.z;
     float2 dx = float2(blur, 0.0);
     float2 dy = dx.yx;
     half4 color = sampleGrid(uv2) * 0.4 +
@@ -43,11 +45,73 @@ half4 main(float2 p) {
     half4 pools = mix(sampleGrid(float2(0.23, 0.32)), sampleGrid(float2(0.74, 0.62)),
                       0.5 + 0.25 * (drift.x + drift.y));
     half4 result = mix(color, pools, reach * params.z * 0.38);
-    // Compress highlights under labels, leaving dark sleeves unchanged.
-    result.rgb *= 1.0 - smoothstep(0.38, 0.92, dot(result.rgb, half3(0.213, 0.715, 0.072))) * 0.44;
     return result;
 }
+
+half4 fieldColor(float2 uv) {
+    float time = params.y;
+    if (effect.x == 1.0 || effect.x == 6.0) {
+        float aspect = size.x / (size.y * params.x);
+        float2 q = (uv - 0.5) * min(float2(aspect, 1.0/aspect), float2(1.0));
+        if (effect.x == 6.0) {
+            float a = time + 2.2 * dot(q,q) + 0.45 * sin(time*2.0);
+            q = float2(cos(a)*q.x - sin(a)*q.y, sin(a)*q.x + cos(a)*q.y);
+            q += 0.12 * sin(6.0*q.yx + float2(time, -2.0*time));
+        }
+        return grid.eval((0.5 + q)*dims);
+    }
+    half4 a = sampleGrid(float2(0.18,0.22));
+    half4 b = sampleGrid(float2(0.81,0.30));
+    half4 c = sampleGrid(float2(0.38,0.78));
+    if (effect.x == 2.0 || effect.x == 3.0) {
+        float angle = effect.x == 2.0 ? 0.48 : -0.35 + 0.78*sin(time - 1.1);
+        float u = dot(uv - 0.5, float2(sin(angle),cos(angle))) + 0.5;
+        float mid = effect.x == 2.0 ? 0.54 : 0.50 + 0.18*sin(2.0*time + 0.7);
+        half4 deep = half4(c.rgb*0.38,c.a);
+        return mix(mix(a,b,smoothstep(-0.1,mid,u)),deep,smoothstep(mid,1.1,u));
+    }
+    if (effect.x == 4.0) {
+        float2 drift = sin(float2(time,-time*2.0)+uv.yx*3.6);
+        float2 pool = smoothstep(-0.2,1.2,uv + drift*0.36);
+        half4 d = sampleGrid(float2(0.84,0.88));
+        return mix(mix(a,b,pool.x),mix(c,d,pool.x),pool.y);
+    }
+    // Six independent analytic masks. Integer harmonics close the loop.
+    half4 sum = (a+b+c)*0.034;
+    float weight = 0.102;
+    for (int i=0; i<6; ++i) {
+        float f = float(i);
+        float theta = 2.39996*f;
+        float2 anchor = float2(0.17+mod(f,3.0)*0.33,0.23+floor(f/3.0)*0.54);
+        float2 center = anchor + (0.17+0.018*f)*float2(
+            sin(theta+time*(1.0+mod(f,3.0))),cos(theta-time*(2.0+mod(f,4.0))));
+        float r = 0.44+0.042*f;
+        float2 v = (uv-center)/r;
+        float mask = pow(max(0.0,1.0-dot(v,v)),3.0);
+        sum += sampleGrid(anchor)*mask;
+        weight += mask;
+    }
+    return sum / weight;
+}
+
+half4 main(float2 p) {
+    half4 result = effect.x == 0.0 ? spatial(p) : fieldColor(p/size);
+    float lum = dot(result.rgb,half3(0.213,0.715,0.072));
+    result.rgb = clamp(mix(float3(lum),result.rgb,effect.y),0.0,result.a);
+    result.rgb *= 1.0 - smoothstep(0.38, 0.92, dot(result.rgb, half3(0.213, 0.715, 0.072))) * 0.44;
+    float distance = effect.w > 0.0 ? p.x : p.y;
+    return effect.w == 0.0 ? result : result*smoothstep(0.0,abs(effect.w),distance);
+}
 "#;
+
+#[derive(Default)]
+pub(super) struct FieldCache {
+    source: u32,
+    blur: super::artwork::Blur,
+    surface: Option<skia_safe::Surface>,
+    key: Option<[u8; 64]>,
+    frame: Option<skia_safe::Image>,
+}
 
 thread_local! {
     static EFFECT: OnceCell<Option<RuntimeEffect>> = const { OnceCell::new() };
@@ -79,11 +143,26 @@ impl SkiaItemRenderer<'_> {
         }) else {
             return false;
         };
-        let Some(grid) =
-            image.to_shader((TileMode::Clamp, TileMode::Clamp), FilterMode::Linear, None)
-        else {
-            return false;
+        let style = match layer.mesh_style().as_str() {
+            "blur" => 1.,
+            "gradient" => 2.,
+            "animated_gradient" => 3.,
+            "ambient" => 4.,
+            "apple_music" => 5.,
+            "fluid" => 6.,
+            _ => 0.,
         };
+        let entry = self.lyrics_targets.get_or_update_cache_entry(rc, Default::default);
+        let mut buffers = entry.borrow_mut();
+        let cache = buffers.field.get_or_insert_with(Default::default);
+        let id = image.unique_id();
+        if id != cache.source {
+            cache.source = id;
+            cache.blur = Default::default();
+            cache.key = None;
+        }
+        let radius = layer.backdrop_radius().clamp(0., 128.);
+        let photographic = style == 1. || style == 6.;
         let cw = layer.mesh_width().get() * scale;
         let ch = layer.mesh_height().get() * scale;
         let anchored = cw > 0. && ch > 0.;
@@ -98,11 +177,47 @@ impl SkiaItemRenderer<'_> {
             if anchored { layer.mesh_join().clamp(0., 1.) } else { 0. },
             image.width() as f32,
             image.height() as f32,
+            w,
+            h,
+            style,
+            layer.backdrop_saturation().clamp(0., 3.),
+            radius / 48.,
+            layer.mesh_feather() * scale,
         ];
-        let mut bytes = [0u8; 40];
+        let mut bytes = [0u8; 64];
         for (dst, value) in bytes.chunks_exact_mut(4).zip(uniforms) {
             dst.copy_from_slice(&value.to_ne_bytes());
         }
+        let dst = skia_safe::Rect::from_wh(w, h);
+        let paint = self.default_paint().unwrap_or_default();
+        if cache.key == Some(bytes) {
+            if let Some(frame) = &cache.frame {
+                self.canvas.draw_image_rect_with_sampling_options(
+                    frame,
+                    None,
+                    dst,
+                    FilterMode::Linear,
+                    &paint,
+                );
+                return true;
+            }
+        }
+        let image = if photographic {
+            let sigma =
+                radius * scale * (image.width() as f32 / w).min(image.height() as f32 / h) * 0.5;
+            let Some(filtered) = cache.blur.render(&image, sigma.min(48.), false, self.canvas)
+            else {
+                return false;
+            };
+            filtered
+        } else {
+            image
+        };
+        let Some(grid) =
+            image.to_shader((TileMode::Clamp, TileMode::Clamp), FilterMode::Linear, None)
+        else {
+            return false;
+        };
         let shader = EFFECT.with(|slot| {
             let effect = slot
                 .get_or_init(|| match RuntimeEffect::make_for_shader(SOURCE, None) {
@@ -116,9 +231,30 @@ impl SkiaItemRenderer<'_> {
             effect.make_shader(Data::new_copy(&bytes), &[grid.into()], None)
         });
         let Some(shader) = shader else { return false };
-        let mut paint = self.default_paint().unwrap_or_default();
-        paint.set_shader(shader);
-        self.canvas.draw_rect(skia_safe::Rect::from_wh(w, h), &paint);
+        let dims =
+            ((w / 4.).ceil().clamp(1., 1024.) as i32, (h / 4.).ceil().clamp(1., 1024.) as i32);
+        if cache.surface.as_ref().is_none_or(|s| (s.width(), s.height()) != dims) {
+            cache.surface =
+                self.canvas.new_surface(&skia_safe::ImageInfo::new_n32_premul(dims, None), None);
+        }
+        let Some(surface) = cache.surface.as_mut() else { return false };
+        cache.frame = None;
+        let canvas = surface.canvas();
+        canvas.clear(skia_safe::Color::TRANSPARENT);
+        canvas.save();
+        canvas.scale((dims.0 as f32 / w, dims.1 as f32 / h));
+        canvas.draw_rect(dst, skia_safe::Paint::default().set_shader(shader));
+        canvas.restore();
+        let frame = surface.image_snapshot();
+        self.canvas.draw_image_rect_with_sampling_options(
+            &frame,
+            None,
+            dst,
+            FilterMode::Linear,
+            &paint,
+        );
+        cache.frame = Some(frame);
+        cache.key = Some(bytes);
         true
     }
 }

@@ -2681,6 +2681,8 @@ fn build(l: &mut Loader) {
         in property <float> backdrop-radius;
         in property <float> backdrop-saturation;
         in property <image> mesh-source;
+        in property <string> mesh-style;
+        in property <float> mesh-feather;
         in property <length> mesh-left;
         in property <length> mesh-top;
         in property <length> mesh-width;

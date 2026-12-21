@@ -1007,6 +1007,8 @@ pub struct Layer {
     pub backdrop_radius: Property<f32>,
     pub backdrop_saturation: Property<f32>,
     pub mesh_source: Property<Image>,
+    pub mesh_style: Property<SharedString>,
+    pub mesh_feather: Property<f32>,
     pub mesh_left: Property<LogicalLength>,
     pub mesh_top: Property<LogicalLength>,
     pub mesh_width: Property<LogicalLength>,
