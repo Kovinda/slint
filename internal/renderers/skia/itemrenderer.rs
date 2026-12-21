@@ -60,6 +60,7 @@ pub struct SkiaItemRenderer<'a> {
     flow_samples: Vec<(usize, f32, f32, f32)>,
     text_blur: f32,
     lyrics_scene: bool,
+    lyric_field: Option<artwork_mesh::InkField>,
     sharp_tile: Option<skia_safe::Surface>,
     text_bloom: super::text_bloom::TextBloom,
 }
@@ -90,6 +91,7 @@ impl<'a> SkiaItemRenderer<'a> {
             flow_samples: Vec::new(),
             text_blur: 0.0,
             lyrics_scene: false,
+            lyric_field: None,
             sharp_tile: None,
             text_bloom: Default::default(),
             canvas,

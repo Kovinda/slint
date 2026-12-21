@@ -1209,6 +1209,7 @@ fn build(l: &mut Loader) {
         in property <bool> highlight-direct-motion;
         /// Opt-in frame-driven motion for shaped clusters.
         in property <bool> highlight-flow-motion;
+        in property <int> resting-blend;
         in property <bool> highlight-elastic-notes;
         in property <int> highlight-motion-generation;
         in property <length> highlight-wait-offset;
@@ -2689,6 +2690,9 @@ fn build(l: &mut Loader) {
         in property <length> mesh-height;
         in property <float> mesh-aspect;
         in property <float> mesh-phase;
+        in property <float> mesh-beat;
+        in property <float> mesh-ink-weight;
+        in property <bool> mesh-outgoing;
         in property <float> mesh-flow;
         in property <float> mesh-join;
         in property <float> wave-phase;

@@ -13,6 +13,7 @@ uniform float4 params; // aspect, phase, flow, spatial anchoring
 uniform float2 dims;
 uniform float2 size;
 uniform float4 effect; // style, saturation, softness, signed feather
+uniform float beat;
 
 half4 sampleGrid(float2 uv) {
     float2 px = clamp(uv, 0.0, 1.0) * dims - 0.5;
@@ -95,7 +96,10 @@ half4 fieldColor(float2 uv) {
 }
 
 half4 main(float2 p) {
-    half4 result = effect.x == 0.0 ? spatial(p) : fieldColor(p/size);
+    float2 q = (p - size * 0.5) / (1.0 + beat * 0.035) + size * 0.5;
+    q += size * beat * float2(0.009,-0.012);
+    half4 result = effect.x == 0.0 ? spatial(q) : fieldColor(q/size);
+    result.rgb *= 1.0 + beat * 0.075;
     float lum = dot(result.rgb,half3(0.213,0.715,0.072));
     result.rgb = clamp(mix(float3(lum),result.rgb,effect.y),0.0,result.a);
     result.rgb *= 1.0 - smoothstep(0.38, 0.92, dot(result.rgb, half3(0.213, 0.715, 0.072))) * 0.44;
@@ -109,15 +113,144 @@ pub(super) struct FieldCache {
     source: u32,
     blur: super::artwork::Blur,
     surface: Option<skia_safe::Surface>,
-    key: Option<[u8; 64]>,
+    key: Option<[u8; 68]>,
     frame: Option<skia_safe::Image>,
 }
 
 thread_local! {
     static EFFECT: OnceCell<Option<RuntimeEffect>> = const { OnceCell::new() };
+    static INK: OnceCell<Option<RuntimeEffect>> = const { OnceCell::new() };
+}
+
+// Frame-local, not a global "last cover": a missing field or unsupported
+// transform must never tint the next window. Both layers use the same bounds.
+#[derive(Clone)]
+pub(super) struct InkField {
+    current: skia_safe::Image,
+    previous: Option<skia_safe::Image>,
+    origin: skia_safe::Point,
+    ratio: (f32, f32),
+    opacity: f32,
+    mix: f32,
+}
+
+const INK_SHADER: &str = r#"
+uniform shader glyph;
+uniform shader field;
+uniform shader prior;
+uniform float4 mapping;
+uniform float4 settings;
+half4 main(float2 p) {
+    half4 ink = glyph.eval(p);
+    if (ink.a < 0.001) return ink;
+    float2 uv = mapping.xy + p * mapping.zw;
+    half4 bg = mix(field.eval(uv), prior.eval(uv), settings.z);
+    if (bg.a < 0.5) return ink;
+    float3 d = clamp(bg.rgb / bg.a, 0.0, 1.0);
+    float3 s = clamp(ink.rgb / ink.a, 0.0, 1.0);
+    float3 weights = float3(0.2126, 0.7152, 0.0722);
+    float light = dot(s,weights);
+    float base = dot(d,weights);
+    if (light < 0.5 || light - base < 0.30 || base < 0.018) return ink;
+    float3 r = mix(((16.0*d-12.0)*d+4.0)*d, sqrt(d), step(float3(0.25),d));
+    float3 soft = mix(d-(1.0-2.0*s)*d*(1.0-d), d+(2.0*s-1.0)*(r-d), step(float3(0.5),s));
+    float3 color = settings.x > 1.5 ? min(s+d, float3(1.0)) : min(soft*1.35,float3(1.0));
+    float strength = settings.y * smoothstep(0.30,0.52,light-base) * smoothstep(0.018,0.08,base);
+    float3 mixed = mix(s,color,strength*(settings.x > 1.5 ? 0.85 : 0.38));
+    if (dot(mixed,weights) - base < 0.28) return ink;
+    return half4(mixed * ink.a,ink.a);
+}
+"#;
+
+impl InkField {
+    // Compose viewport and row transforms, including scroll and depth zoom.
+    fn map(&mut self, canvas: &skia_safe::Canvas) {
+        let m = canvas.local_to_device_as_3x3();
+        let o = m.map_point(skia_safe::Point::default());
+        self.origin.x += o.x * self.ratio.0;
+        self.origin.y += o.y * self.ratio.1;
+        self.ratio.0 *= m.scale_x();
+        self.ratio.1 *= m.scale_y();
+    }
+    pub(super) fn mapped(&self, canvas: &skia_safe::Canvas) -> Self {
+        let mut mapped = self.clone();
+        mapped.map(canvas);
+        mapped
+    }
+    pub(super) fn shader(
+        &self,
+        glyph: &skia_safe::Image,
+        pad: f32,
+        mode: i32,
+    ) -> Option<skia_safe::Shader> {
+        let mut bytes = [0; 32];
+        let (x, y) = self.ratio;
+        for (dst, v) in bytes.chunks_exact_mut(4).zip([
+            self.origin.x - pad * x,
+            self.origin.y - pad * y,
+            x,
+            y,
+            mode as f32,
+            self.opacity,
+            self.mix,
+            0.,
+        ]) {
+            dst.copy_from_slice(&v.to_ne_bytes());
+        }
+        let sample = |i: &skia_safe::Image| {
+            i.to_shader((TileMode::Decal, TileMode::Decal), FilterMode::Linear, None)
+        };
+        INK.with(|slot| {
+            let fx = slot
+                .get_or_init(|| {
+                    RuntimeEffect::make_for_shader(INK_SHADER, None)
+                        .map_err(|e| eprintln!("Lyrics ink: {e}"))
+                        .ok()
+                })
+                .as_ref()?;
+            let current = sample(&self.current)?;
+            let prior = self.previous.as_ref().and_then(sample).unwrap_or_else(|| current.clone());
+            fx.make_shader(
+                Data::new_copy(&bytes),
+                &[sample(glyph)?.into(), current.into(), prior.into()],
+                None,
+            )
+        })
+    }
 }
 
 impl SkiaItemRenderer<'_> {
+    fn remember_field(&mut self, layer: Pin<&Layer>, image: &skia_safe::Image, w: f32, h: f32) {
+        let weight = layer.mesh_ink_weight().clamp(0., 1.);
+        if layer.mesh_outgoing() {
+            if let Some(field) = self.lyric_field.as_mut() {
+                field.previous = Some(image.clone());
+                field.mix = weight;
+            }
+            return;
+        }
+        let m = self.canvas.local_to_device_as_3x3();
+        self.lyric_field = None;
+        if weight < 0.2
+            || m.scale_x() <= 0.
+            || m.scale_y() <= 0.
+            || m.skew_x() != 0.
+            || m.skew_y() != 0.
+        {
+            return;
+        }
+        let (x, y) =
+            (image.width() as f32 / (w * m.scale_x()), image.height() as f32 / (h * m.scale_y()));
+        let o = m.map_point(skia_safe::Point::default());
+        self.lyric_field = Some(InkField {
+            current: image.clone(),
+            previous: None,
+            origin: (-o.x * x, -o.y * y).into(),
+            ratio: (x, y),
+            opacity: weight,
+            mix: 0.,
+        });
+    }
     pub(super) fn draw_artwork_mesh(
         &mut self,
         layer: Pin<&Layer>,
@@ -183,8 +316,9 @@ impl SkiaItemRenderer<'_> {
             layer.backdrop_saturation().clamp(0., 3.),
             radius / 48.,
             layer.mesh_feather() * scale,
+            layer.mesh_beat().clamp(0., 1.),
         ];
-        let mut bytes = [0u8; 64];
+        let mut bytes = [0u8; 68];
         for (dst, value) in bytes.chunks_exact_mut(4).zip(uniforms) {
             dst.copy_from_slice(&value.to_ne_bytes());
         }
@@ -192,6 +326,7 @@ impl SkiaItemRenderer<'_> {
         let paint = self.default_paint().unwrap_or_default();
         if cache.key == Some(bytes) {
             if let Some(frame) = &cache.frame {
+                self.remember_field(layer, frame, w, h);
                 self.canvas.draw_image_rect_with_sampling_options(
                     frame,
                     None,
@@ -246,6 +381,7 @@ impl SkiaItemRenderer<'_> {
         canvas.draw_rect(dst, skia_safe::Paint::default().set_shader(shader));
         canvas.restore();
         let frame = surface.image_snapshot();
+        self.remember_field(layer, &frame, w, h);
         self.canvas.draw_image_rect_with_sampling_options(
             &frame,
             None,

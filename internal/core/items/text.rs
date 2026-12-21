@@ -71,6 +71,7 @@ pub struct ComplexText {
     pub highlight_lift: Property<LogicalLength>,
     pub highlight_direct_motion: Property<bool>,
     pub highlight_flow_motion: Property<bool>,
+    pub resting_blend: Property<i32>,
     pub highlight_elastic_notes: Property<bool>,
     pub highlight_motion_generation: Property<i32>,
     pub highlight_wait_offset: Property<LogicalLength>,
@@ -245,6 +246,9 @@ impl RenderText for ComplexText {
             height,
             feather: feather.clamp(0.0, height * 0.5),
         })
+    }
+    fn resting_blend(self: Pin<&Self>) -> i32 {
+        self.resting_blend()
     }
     fn blur_radius(self: Pin<&Self>) -> LogicalLength {
         let value = self.text_blur().get();

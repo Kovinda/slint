@@ -638,6 +638,10 @@ pub trait RenderText: RenderString {
     fn sweep(self: Pin<&Self>) -> Option<TextSweep> {
         None
     }
+    /// Optional resting lyric treatment. Zero preserves standard ink.
+    fn resting_blend(self: Pin<&Self>) -> i32 {
+        0
+    }
     /// Optional glyph blur, in logical pixels. Unsupported renderers keep sharp text.
     fn blur_radius(self: Pin<&Self>) -> LogicalLength {
         LogicalLength::new(0.0)

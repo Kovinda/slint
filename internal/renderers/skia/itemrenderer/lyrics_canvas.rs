@@ -54,6 +54,7 @@ impl SkiaItemRenderer<'_> {
             self.box_shadow_cache,
         );
         scene.lyrics_scene = true;
+        scene.lyric_field = self.lyric_field.as_ref().map(|f| f.mapped(self.canvas));
         scene.sharp_tile = sharp.take();
         i_slint_core::item_rendering::render_item_children(
             &mut scene,
@@ -173,12 +174,15 @@ impl SkiaItemRenderer<'_> {
         size: LogicalSize,
         blur: f32,
     ) {
-        if blur == 0. && self.current_state.alpha == 1. && self.draw_sharp(text, rc, size) {
+        let mode = text.resting_blend();
+        let blend = mode != 0 && self.lyric_field.is_some();
+        if !blend && blur == 0. && self.current_state.alpha == 1. && self.draw_sharp(text, rc, size)
+        {
             return;
         }
         // Keep ink independent of the GL glyph atlas. Cache clean coverage, not
         // the animated blur. Apply the filter on the destination GPU canvas.
-        if blur > 0. {
+        if blur > 0. || blend {
             let scale = self.scale_factor.get();
             // Reserve the full three-sigma gutter for the normal 0..3px range.
             // Larger custom radii grow in buckets rather than on every frame.
@@ -246,6 +250,19 @@ impl SkiaItemRenderer<'_> {
                         None,
                         None,
                     ));
+                    if blend
+                        && let Some(shader) = self
+                            .lyric_field
+                            .as_ref()
+                            .and_then(|f| f.mapped(self.canvas).shader(&image, pad, mode))
+                    {
+                        paint.set_shader(shader);
+                        let save = self.canvas.save();
+                        self.canvas.translate((-pad, -pad));
+                        self.canvas.draw_rect(skia_safe::Rect::from_wh(w, h), &paint);
+                        self.canvas.restore_to_count(save);
+                        return;
+                    }
                     self.canvas.draw_image_with_sampling_options(
                         image,
                         to_skia_point(origin),
