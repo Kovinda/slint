@@ -26,30 +26,30 @@ half4 main(float2 p) {
     float2 local = p - cover.xy;
     float2 uv = local / cover.zw;
     float2 pos = p / panel.xy;
-    float2 edge = min(pos, 1.0-pos);
-    float vignette = smoothstep(0.0,0.12,min(edge.x,edge.y));
+    float falloff = 1.0-smoothstep(0.2,1.0,pos.y);
     half4 base = half4(0);
     if (levels.z > 0.0) {
         base = tint(backdrop.eval(pos*panel.zw),limits.w)
-             * (levels.z*vignette*(1.0-0.45*pos.y));
+             * (levels.z*(0.45+0.55*falloff));
     }
     float2 samplePos = clamp(uv,0.08,0.92)*panel.zw;
     if (levels.x > 0.0) {
-        float2 dist = max(abs(local-cover.zw*0.5)-cover.zw*0.44,float2(0));
-        float halo = 1.0-smoothstep(0.0,max(1.0,levels.w),length(dist));
-        base = over(tint(ambient.eval(samplePos),limits.z)*(levels.x*halo*vignette),base);
+        float2 reach = cover.zw*0.5 + max(1.0,levels.w);
+        float halo = 1.0-smoothstep(0.25,1.0,length((local-cover.zw*0.5)/reach));
+        base = over(tint(ambient.eval(samplePos),limits.z)*(levels.x*halo*falloff),base);
     }
     half4 sharpColor = original.eval(local);
     if (levels.y > 0.0) {
         float fade = smoothstep(limits.x,limits.y,uv.y);
         float softness = smoothstep(max(0.0,limits.x-0.16),limits.y,uv.y);
-        float sides = smoothstep(0.0,0.24,min(uv.x,1.0-uv.x));
+        float spread = smoothstep(limits.x,limits.y+0.6,uv.y);
+        float sides = 1.0-smoothstep(0.24,0.56+spread*0.65,abs(uv.x-0.5));
         half4 diffuse = foot.eval(samplePos);
         half4 frosted = mix(sharpColor,diffuse*sharpColor.a,softness);
         sharpColor = mix(sharpColor,frosted*(1.0-fade),levels.y);
         float trail = smoothstep(limits.x,limits.y,uv.y)
-                    * (1.0-smoothstep(limits.y-0.12,limits.y+0.38,uv.y));
-        base = over(diffuse*(0.60*levels.y*trail*sides),base);
+                    * (1.0-smoothstep(limits.y-0.10,limits.y+0.85,uv.y));
+        base = over(diffuse*(0.72*levels.y*trail*sides*falloff),base);
     }
     return over(sharpColor,base);
 }
