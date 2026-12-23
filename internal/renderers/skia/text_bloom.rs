@@ -21,11 +21,14 @@ uniform float4 region;
 uniform float4 maskBounds;
 // Origin, reading direction, radius, normalized amplitude.
 uniform float4 flow;
-// The signed distance at flow.x, lag, span.
-uniform float3 envelope;
+// The signed distance at flow.x, lag, span, and horizontal padding.
+uniform float4 envelope;
 
 half4 main(float2 p) {
     float yWeight = smoothstep(0, flow.z, min(p.y - region.y, region.w - p.y));
+    // The halo trails the sung edge and can reach the padded span boundary
+    // at full strength. Fade it across the padding in both reading directions.
+    float xWeight = smoothstep(0, envelope.w, min(p.x - region.x, region.z - p.x));
     float distance = envelope.x + (p.x - flow.x) * flow.y;
     float weight = yWeight * (1 - smoothstep(0, max(1, envelope.z), abs(distance + envelope.y)));
     if (weight <= 0) return half4(0);
@@ -33,12 +36,36 @@ half4 main(float2 p) {
     half4 b = halo.eval(q);
     // Preserve the sharp foreground and keep every channel premultiplied.
     return b * min(weight * flow.w, 1 / max(float(b.a), 0.001))
-             * (1 - ink.eval(q).a);
+             * xWeight * (1 - ink.eval(q).a);
 }
 "#;
 
 thread_local! {
     static EFFECT: OnceCell<Option<RuntimeEffect>> = const { OnceCell::new() };
+}
+
+#[test]
+fn bloom_fades_at_both_span_edges() {
+    // A uniform halo isolates the band boundary from glyph antialiasing.
+    let effect = RuntimeEffect::make_for_shader(SHADER, None).unwrap();
+    let mut surface = skia_safe::surfaces::raster_n32_premul((32, 16)).unwrap();
+    let mut paint = Paint::default();
+    let pad = 2.0 * PAD_MULTIPLIER;
+    for dir in [1.0_f32, -1.0] {
+        let uniforms = [0., 0., 32., 16., 0., 0., 32., 16., 16., dir, 2., 1., -8., 8., 64., pad];
+        let bytes = uniforms.into_iter().flat_map(f32::to_ne_bytes).collect::<Vec<_>>();
+        let ink = skia_safe::shaders::color(Color::TRANSPARENT);
+        let halo = skia_safe::shaders::color(Color::WHITE);
+        let shader =
+            effect.make_shader(Data::new_copy(&bytes), &[ink.into(), halo.into()], None).unwrap();
+        paint.set_shader(shader);
+        surface.canvas().clear(Color::TRANSPARENT).draw_paint(&paint);
+        let pixels = surface.peek_pixels().unwrap();
+        let alpha = |x: usize| pixels.bytes().unwrap()[8 * pixels.row_bytes() + x * 4 + 3];
+        assert!(alpha(0) < 10 && alpha(31) < 10);
+        assert!(alpha(3) > 80 && alpha(3) < 200);
+        assert!(alpha(6) > 220 && alpha(25) > 220);
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -186,13 +213,13 @@ impl TextBloom {
                 let Some(effect) = effect.get().and_then(Option::as_ref) else { return };
                 for b in &self.bands {
                     let rect = |r: Rect| [r.left, r.top, r.right, r.bottom];
-                    let mut raw = [0_u8; 60];
+                    let mut raw = [0_u8; 64];
                     for (dest, number) in raw.chunks_exact_mut(4).zip(
                         rect(b.rect)
                             .into_iter()
                             .chain(rect(self.bounds))
                             .chain([b.origin, b.dir, self.radius, self.amplitude])
-                            .chain([b.distance, self.lag, self.span]),
+                            .chain([b.distance, self.lag, self.span, self.radius * PAD_MULTIPLIER]),
                     ) {
                         dest.copy_from_slice(&number.to_ne_bytes());
                     }
