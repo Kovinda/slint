@@ -291,11 +291,38 @@ fn push_beneath(parent: &ElementRc, child: &ElementRc, mut new_element: Element)
     parent.borrow_mut().children.push(ElementRc::new(new_element.into()));
 }
 
+// A filtered texture cannot sample the scene behind it. Check before lowering
+// consumes the blur bindings, including conditional and repeated subtrees.
+fn reads_backdrop(
+    elem: &ElementRc,
+    seen: &mut std::collections::HashSet<*const RefCell<Element>>,
+) -> bool {
+    if !seen.insert(Rc::as_ptr(elem)) {
+        return false;
+    }
+    let e = elem.borrow();
+    has_backdrop_blur(elem)
+        || e.builtin_type().is_some_and(|b| b.name == "BackdropBlur")
+        || e.children.iter().any(|child| reads_backdrop(child, seen))
+        || matches!(&e.base_type, crate::element_type::ElementType::Component(base) if reads_backdrop(&base.root_element, seen))
+}
+
 pub fn lower_shadow_properties(
     component: &Rc<Component>,
     type_register: &TypeRegister,
     diag: &mut BuildDiagnostics,
 ) {
+    recurse_elem_including_sub_components_no_borrow(component, &(), &mut |elem, _| {
+        if elem.borrow().builtin_type().is_some_and(|b| b.name == "ShaderEffect")
+            && reads_backdrop(elem, &mut Default::default())
+        {
+            elem.borrow_mut().set_binding(
+                SmolStr::new_static("wraps-backdrop-blur"),
+                Expression::BoolLiteral(true).into(),
+            );
+        }
+    });
+
     for kind in [ShadowKind::Drop, ShadowKind::Inner] {
         for (shadow_prop_name, shadow_prop_binding) in
             take_shadow_property_bindings(&component.root_element, kind)

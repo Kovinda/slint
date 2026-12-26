@@ -834,6 +834,7 @@ impl SkiaRenderer {
         let window_adapter = window_inner.window_adapter();
 
         self.image_cache.clear_cache_if_scale_factor_changed(window);
+        self.layer_cache.clear_cache_if_scale_factor_changed(window);
         self.lyrics_targets.clear_cache_if_scale_factor_changed(window);
         self.path_cache.clear_cache_if_scale_factor_changed(window);
         self.box_shadow_cache.clear_cache_if_scale_factor_changed(window);

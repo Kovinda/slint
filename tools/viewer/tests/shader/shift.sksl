@@ -1,0 +1,8 @@
+uniform shader content;
+uniform float2 contentOrigin;
+uniform float scale;
+uniform float progress;
+
+half4 main(float2 p) {
+    return content.eval(p - contentOrigin - float2(40 * progress * scale, 0));
+}

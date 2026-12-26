@@ -670,6 +670,20 @@ impl ItemRenderer for SkiaItemRenderer<'_> {
         self.current_state.alpha == 0.0
     }
 
+    fn visit_shader_effect(
+        &mut self,
+        item: Pin<&i_slint_core::items::Shader>,
+        rc: &ItemRc,
+        size: LogicalSize,
+    ) -> RenderingResult {
+        if !item.wraps_backdrop_blur() && self.draw_program(item, size, Some(rc)) {
+            RenderingResult::ContinueRenderingWithoutChildren
+        } else {
+            self.layer_cache.release(rc);
+            RenderingResult::ContinueRenderingChildren
+        }
+    }
+
     fn draw_shader(
         &mut self,
         item: Pin<&i_slint_core::items::Shader>,
@@ -677,7 +691,7 @@ impl ItemRenderer for SkiaItemRenderer<'_> {
         size: LogicalSize,
         cache: &CachedRenderingData,
     ) {
-        if !self.draw_procedural_shader(item, size) {
+        if !self.draw_program(item, size, None) {
             self.draw_rectangle(item, rc, size, cache);
         }
     }

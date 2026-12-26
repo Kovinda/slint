@@ -447,6 +447,8 @@ declare_item_vtable! {
 #[pin]
 /// The implementation of the `Shader` element
 pub struct Shader {
+    pub filter_children: Property<bool>,
+    pub wraps_backdrop_blur: Property<bool>,
     pub source: Property<SharedString>,
     pub fallback: Property<Brush>,
     pub time: Property<f32>,
@@ -531,6 +533,9 @@ impl Item for Shader {
         self_rc: &ItemRc,
         size: LogicalSize,
     ) -> RenderingResult {
+        if self.filter_children() {
+            return backend.visit_shader_effect(self, self_rc, size);
+        }
         backend.draw_shader(self, self_rc, size, &self.cached_rendering_data);
         RenderingResult::ContinueRenderingChildren
     }

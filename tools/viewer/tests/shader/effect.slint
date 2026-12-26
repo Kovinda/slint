@@ -1,0 +1,57 @@
+export component EffectCard inherits Window {
+    width: 320px;
+    height: 160px;
+    background: #101020;
+    in property <float> phase: 0;
+    in property <float> motion: 0;
+    out property <int> hits: 0;
+    Rectangle {
+        x: 8px; y: 8px; width: 304px; height: 80px;
+        clip: true; border-radius: 16px;
+        background: #252544;
+        ShaderEffect {
+            source: "shift.sksl";
+            progress: root.phase;
+            Rectangle {
+                x: 12px; y: 12px; width: 280px; height: 56px;
+                clip: true; border-radius: 12px;
+                background: #52367c;
+                Text {
+                    text: "Kirameki"; font-size: 24px; color: #ffddb0;
+                    vertical-alignment: center;
+                    horizontal-alignment: center;
+                }
+                WaveTrack {
+                    x: 0px; y: 44px; height: 12px; width: parent.width;
+                    wave-strength: 0.9; wave-ink: #ff8598; wave-progress: 0.7;
+                }
+            }
+        }
+    }
+    ShaderEffect {
+        x: 0px; y: 96px; width: 160px; height: 64px;
+        source: "shift.sksl"; progress: root.phase;
+        opacity: 0.5;
+        Rectangle {
+            x: 12px + 32px * root.motion; y: 12px; width: 28px; height: 32px;
+            background: #f05060;
+            TouchArea { clicked => { root.hits += 1; } }
+        }
+    }
+    ShaderEffect {
+        x: 160px; y: 96px; width: 80px; height: 64px;
+        source: "shift.sksl"; progress: root.phase;
+        if true : Rectangle {
+            x: 8px; y: 12px; width: 28px; height: 32px;
+            backdrop-blur: 3px; background: #24ca95;
+        }
+    }
+    ShaderEffect {
+        x: 240px; y: 96px; width: 80px; height: 64px;
+        source: "bands.sksl";
+        Rectangle {
+            x: 8px; y: 12px; width: 28px; height: 32px;
+            background: #fab840;
+        }
+    }
+}

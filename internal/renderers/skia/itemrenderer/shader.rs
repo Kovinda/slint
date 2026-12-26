@@ -15,6 +15,7 @@ const CAPACITY: usize = 32;
 
 struct Program {
     source: SharedString,
+    wrapper: bool,
     effect: Option<RuntimeEffect>,
     warned: Cell<bool>,
 }
@@ -28,9 +29,9 @@ impl ShaderPrograms {
         self.0.borrow_mut().clear();
     }
 
-    fn get(&self, source: SharedString) -> Rc<Program> {
+    fn get(&self, source: SharedString, wrapper: bool) -> Rc<Program> {
         let mut entries = self.0.borrow_mut();
-        if let Some(i) = entries.iter().position(|p| p.source == source)
+        if let Some(i) = entries.iter().position(|p| p.wrapper == wrapper && p.source == source)
             && let Some(hit) = entries.remove(i)
         {
             entries.push_front(hit.clone());
@@ -41,7 +42,7 @@ impl ShaderPrograms {
             .strip_prefix("// ")
             .and_then(|s| s.split_once('\n'))
             .map_or(source.as_str(), |(_, body)| body);
-        let effect = compile(body)
+        let effect = compile(body, wrapper)
             .inspect_err(|err| {
                 eprintln!(
                     "Shader {}: {err}",
@@ -49,26 +50,30 @@ impl ShaderPrograms {
                 );
             })
             .ok();
-        let program = Rc::new(Program { source, effect, warned: Cell::new(false) });
+        let program = Rc::new(Program { source, wrapper, effect, warned: Cell::new(false) });
         entries.push_front(program.clone());
         entries.truncate(CAPACITY);
         program
     }
 }
 
-fn compile(source: &str) -> Result<RuntimeEffect, String> {
+fn compile(source: &str, wrapper: bool) -> Result<RuntimeEffect, String> {
     if source.is_empty() || source.len() > 64 * 1024 || source.contains('\0') {
         return Err("Invalid shader resource".into());
     }
     let effect = RuntimeEffect::make_for_shader(source, None)?;
+    if wrapper != effect.find_child("content").is_some() {
+        return Err("ShaderEffect requires uniform shader content, Shader forbids it".into());
+    }
     for c in effect.children() {
-        if c.ty() != ChildType::Shader || !matches!(c.name(), "image0" | "image1") {
+        if c.ty() != ChildType::Shader || !matches!(c.name(), "image0" | "image1" | "content") {
             return Err(format!("Unsupported child {}", c.name()));
         }
     }
     for u in effect.uniforms() {
         let ty = match u.name() {
             "size" => Type::Float2,
+            "contentOrigin" if wrapper => Type::Float2,
             "image0Size" | "image1Size" if effect.find_child(&u.name()[..6]).is_some() => {
                 Type::Float2
             }
@@ -89,10 +94,11 @@ fn compile(source: &str) -> Result<RuntimeEffect, String> {
 }
 
 impl SkiaItemRenderer<'_> {
-    pub(super) fn draw_procedural_shader(
-        &self,
+    pub(super) fn draw_program(
+        &mut self,
         item: Pin<&i_slint_core::items::Shader>,
         size: LogicalSize,
+        subtree: Option<&ItemRc>,
     ) -> bool {
         let scale = self.scale_factor.get();
         let (w, h) = (size.width * scale, size.height * scale);
@@ -104,9 +110,16 @@ impl SkiaItemRenderer<'_> {
         {
             return false;
         }
-        let program = self.shader_programs.get(item.source());
+        let program = self.shader_programs.get(item.source(), subtree.is_some());
         let Some(effect) = &program.effect else { return false };
-        let Some(shader) = self.bind_shader(item, effect, [w, h]) else {
+        // Read uniforms outside the child tracker. A phase change only recomposites.
+        let content = if let Some(rc) = subtree {
+            let Some(layer) = self.capture_children(rc) else { return false };
+            Some(layer)
+        } else {
+            None
+        };
+        let Some(shader) = self.bind_shader(item, effect, [w, h], content.as_ref()) else {
             if !program.warned.replace(true) {
                 eprintln!(
                     "Shader {}: missing image or invalid input",
@@ -121,15 +134,42 @@ impl SkiaItemRenderer<'_> {
         true
     }
 
+    // Bound the input to the authored effect box, independent of the current
+    // parent clip. A displacement can sample a child outside that clip.
+    fn capture_children(&mut self, rc: &ItemRc) -> Option<(PhysicalPoint, skia_safe::Image)> {
+        let cache = self.layer_cache;
+        cache.get_or_update_cache_entry(rc, || {
+            let bounds = i_slint_core::item_rendering::item_children_bounding_rect(
+                rc,
+                &WindowInner::from_pub(self.window).window_adapter(),
+            )
+            .intersection(&LogicalRect::from_size(rc.geometry().size))?;
+            let origin = bounds.origin.cast() * self.scale_factor;
+            let size = bounds.size.cast() * self.scale_factor;
+            let target = self.create_layer_target(rc, size)?;
+            Some((origin, self.render_into_layer(target, rc, bounds)))
+        })
+    }
+
     fn bind_shader(
         &self,
         item: Pin<&i_slint_core::items::Shader>,
         effect: &RuntimeEffect,
         size: [f32; 2],
+        content: Option<&(PhysicalPoint, skia_safe::Image)>,
     ) -> Option<skia_safe::Shader> {
         let mut images = [[0.; 2]; 2];
         let mut children = Vec::with_capacity(effect.children().len());
         for c in effect.children() {
+            if c.name() == "content" {
+                let shader = content?.1.to_shader(
+                    (TileMode::Decal, TileMode::Decal),
+                    skia_safe::FilterMode::Linear,
+                    None,
+                )?;
+                children.push(shader.into());
+                continue;
+            }
             let (slot, image) = match c.name() {
                 "image0" => (0, item.image0()),
                 "image1" => (1, item.image1()),
@@ -159,6 +199,7 @@ impl SkiaItemRenderer<'_> {
         for u in effect.uniforms() {
             let values: &[f32] = match u.name() {
                 "size" => &size,
+                "contentOrigin" => &[content?.0.x, content?.0.y],
                 "scale" => &[self.scale_factor.get()],
                 "time" => &[item.time()],
                 "progress" => &{
@@ -204,24 +245,40 @@ mod tests {
         let cache = ShaderPrograms::default();
         let source: SharedString =
             "uniform float progress; half4 main(float2 p) { return half4(progress); }".into();
-        let first = cache.get(source.clone());
+        let first = cache.get(source.clone(), false);
         for step in 0..=100 {
-            let entry = cache.get(source.clone());
+            let entry = cache.get(source.clone(), false);
             assert!(Rc::ptr_eq(&entry, &first));
             let effect = entry.effect.as_ref().unwrap();
             let bytes = (step as f32 / 100.).to_ne_bytes();
             assert!(effect.make_shader(Data::new_copy(&bytes), &[], None).is_some());
         }
         cache.clear();
-        assert!(!Rc::ptr_eq(&first, &cache.get(source)));
+        assert!(!Rc::ptr_eq(&first, &cache.get(source, false)));
+    }
+
+    #[test]
+    fn content_is_required_only_for_wrappers() {
+        let cache = ShaderPrograms::default();
+        let source: SharedString = "uniform shader content; uniform float2 contentOrigin; half4 main(float2 p) { return content.eval(p - contentOrigin); }".into();
+        assert!(cache.get(source.clone(), false).effect.is_none());
+        assert!(cache.get(source, true).effect.is_some());
+        assert!(compile("half4 main(float2 p) { return half4(1); }", true).is_err());
+        assert!(
+            compile(
+                "uniform float2 contentOrigin; half4 main(float2 p) { return half4(1); }",
+                false
+            )
+            .is_err()
+        );
     }
 
     #[test]
     fn reject_unknown_slots_and_cache_failures_with_a_bound() {
         let cache = ShaderPrograms::default();
-        let bad = cache.get("bad".into());
+        let bad = cache.get("bad".into(), false);
         assert!(bad.effect.is_none());
-        assert!(Rc::ptr_eq(&bad, &cache.get("bad".into())));
+        assert!(Rc::ptr_eq(&bad, &cache.get("bad".into(), false)));
         for decl in [
             "float2 progress",
             "float extra",
@@ -232,11 +289,13 @@ mod tests {
             "int value0",
         ] {
             let source = format!("uniform {decl}; half4 main(float2 p) {{ return half4(1); }}");
-            assert!(compile(&source).is_err(), "{decl}");
+            assert!(compile(&source, false).is_err(), "{decl}");
         }
         for i in 0..CAPACITY {
-            cache
-                .get(format!("half4 main(float2 p) {{ return half4(1); }} // {i}").as_str().into());
+            cache.get(
+                format!("half4 main(float2 p) {{ return half4(1); }} // {i}").as_str().into(),
+                false,
+            );
         }
         assert_eq!(cache.0.borrow().len(), CAPACITY);
         assert_eq!(Rc::strong_count(&bad), 1);

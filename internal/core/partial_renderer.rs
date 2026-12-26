@@ -836,6 +836,7 @@ impl<T: ItemRenderer + ItemRendererFeatures> ItemRenderer for PartialRenderer<'_
         (draw, item_geometry.origin, Some(item_geometry.size))
     }
 
+    forward_rendering_call!(fn visit_shader_effect(crate::items::Shader) -> RenderingResult);
     forward_rendering_call2!(fn draw_shader(crate::items::Shader));
     forward_rendering_call2!(fn draw_rectangle(dyn RenderRectangle));
     forward_rendering_call2!(fn draw_border_rectangle(dyn RenderBorderRectangle));

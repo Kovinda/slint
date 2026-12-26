@@ -450,9 +450,22 @@ pub fn resolve_expressions(
                         );
                     },
                 );
-                let shader = elem.borrow();
-                if matches!(&shader.base_type, ElementType::Builtin(b) if b.name == "Shader") {
-                    if !shader.children.is_empty() {
+                let mut shader = elem.borrow_mut();
+                if let ElementType::Builtin(b) = &shader.base_type
+                    && matches!(b.name.as_str(), "Shader" | "ShaderEffect")
+                {
+                    let wrapper = b.name == "ShaderEffect";
+                    if shader.is_binding_set("filter-children", true)
+                        || shader.is_binding_set("wraps-backdrop-blur", true)
+                    {
+                        diag.push_error("Shader layer flags are reserved".into(), &*shader);
+                    }
+                    if wrapper {
+                        shader.set_binding(
+                            "filter-children".into(),
+                            Expression::BoolLiteral(true).into(),
+                        );
+                    } else if !shader.children.is_empty() {
                         diag.push_error("Shader cannot contain children".into(), &*shader);
                     }
                     if let Some(source) = shader.bindings.binding_cell_including_synthetic("source")

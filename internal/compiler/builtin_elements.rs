@@ -2708,6 +2708,8 @@ fn build(l: &mut Loader) {
     } }
 
     item! { Shader {
+        @constexpr in property <bool> filter-children;
+        @constexpr in property <bool> wraps-backdrop-blur;
         @constexpr in property <string> source;
         in property <brush> fallback;
         in property <float> time;
@@ -2727,6 +2729,12 @@ fn build(l: &mut Loader) {
         /// A procedural SkSL fragment program with a fallback brush.
         @expands_to_parent_geometry @constant_layout_info(1.)
         Shader: Shader
+    }
+
+    element! {
+        /// Apply a single SkSL pass to the rendered children.
+        @expands_to_parent_geometry @constant_layout_info(1.)
+        ShaderEffect: Shader
     }
 
     element! {

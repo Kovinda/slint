@@ -276,6 +276,8 @@ pub fn render_item_children(
                || ItemRef::downcast_pin::<Transform>(item).is_some()
                || ItemRef::downcast_pin::<Opacity>(item).is_some()
                || ItemRef::downcast_pin::<Layer>(item).is_some()
+               // Skipping a wrapper would draw overflowing children unfiltered.
+               || ItemRef::downcast_pin::<Shader>(item).is_some_and(|s| s.filter_children())
             {
                 let size = item_size.unwrap_or_else(|| {
                     crate::properties::evaluate_no_tracking(|| item_rc.geometry()).size
@@ -783,6 +785,16 @@ impl RenderText for (SharedString, Brush) {
 /// draw_rectangle should draw a rectangle in `(pos.x + rect.x, pos.y + rect.y)`
 #[allow(missing_docs)]
 pub trait ItemRenderer {
+    /// Unsupported renderers keep the original child traversal.
+    fn visit_shader_effect(
+        &mut self,
+        _item: Pin<&Shader>,
+        _rc: &ItemRc,
+        _size: LogicalSize,
+    ) -> RenderingResult {
+        RenderingResult::ContinueRenderingChildren
+    }
+
     /// Render the shader or its fallback brush on unsupported backends.
     fn draw_shader(
         &mut self,
