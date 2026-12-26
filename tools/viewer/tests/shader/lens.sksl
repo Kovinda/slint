@@ -1,0 +1,14 @@
+uniform shader image1;
+uniform shader image0;
+uniform float2 image0Size;
+uniform float2 image1Size;
+uniform float2 size;
+uniform float time;
+uniform float value0;
+
+half4 main(float2 p) {
+    float2 uv = p / size;
+    float radius = length(uv - 0.5);
+    float blend = smoothstep(0.22, 0.38, radius + 0.08 * sin(time));
+    return mix(image0.eval(uv * image0Size), image1.eval(uv * image1Size), blend) * value0;
+}

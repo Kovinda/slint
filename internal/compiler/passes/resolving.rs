@@ -126,6 +126,46 @@ fn resolve_expression(
     }
 }
 
+// Resolve before constant folding so a dynamic expression cannot become a path.
+fn embed_shader(
+    expr: &Expression,
+    node: &SyntaxNode,
+    doc: &Document,
+    diag: &mut BuildDiagnostics,
+) -> Expression {
+    let Expression::StringLiteral(path) = expr else {
+        diag.push_error("Shader source must be a literal relative .sksl path".into(), node);
+        return Expression::Invalid;
+    };
+    if path.len() > 4096
+        || !path.ends_with(".sksl")
+        || crate::source_path::is_absolute(path)
+        || path.contains([':', '\n', '\r', '\0'])
+    {
+        diag.push_error("Expected a relative .sksl file".into(), node);
+        return Expression::Invalid;
+    }
+    let Some(file) = node.source_file.path().parent().join(path) else {
+        diag.push_error("Invalid shader path".into(), node);
+        return Expression::Invalid;
+    };
+    doc.referenced_file_resources.borrow_mut().insert(file.clone());
+    diag.all_loaded_files.insert(file.clone());
+    match file.read_to_string() {
+        Ok(source) if source.len() <= 65536 && !source.contains('\0') => {
+            Expression::StringLiteral(format!("// {path}\n{source}").into())
+        }
+        Ok(_) => {
+            diag.push_error(format!("{path} must be at most 64 KiB and contain no NUL"), node);
+            Expression::Invalid
+        }
+        Err(err) => {
+            diag.push_error(format!("Cannot read {path}: {err}"), node);
+            Expression::Invalid
+        }
+    }
+}
+
 /// Resolve the subject and the case values to create a standard conditional element
 fn resolve_match_elements(
     elem: &ElementRc,
@@ -410,6 +450,31 @@ pub fn resolve_expressions(
                         );
                     },
                 );
+                let shader = elem.borrow();
+                if matches!(&shader.base_type, ElementType::Builtin(b) if b.name == "Shader") {
+                    if !shader.children.is_empty() {
+                        diag.push_error("Shader cannot contain children".into(), &*shader);
+                    }
+                    if let Some(source) = shader.bindings.binding_cell_including_synthetic("source")
+                    {
+                        let mut binding = source.borrow_mut();
+                        if !binding.two_way_bindings.is_empty() {
+                            diag.push_error(
+                                "Shader source cannot use a two-way binding".into(),
+                                &*shader,
+                            );
+                        } else if let Some(info) = shader.debug.first() {
+                            binding.expression = embed_shader(
+                                binding.expression.ignore_debug_hooks(),
+                                &info.node,
+                                doc,
+                                diag,
+                            );
+                        }
+                    } else {
+                        diag.push_error("Shader requires a literal .sksl source".into(), &*shader);
+                    }
+                }
             },
         );
         visit_all_expressions(component, |expression, _| {

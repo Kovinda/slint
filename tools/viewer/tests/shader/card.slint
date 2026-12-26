@@ -1,0 +1,38 @@
+// Two programs, then three fallback probes.
+export component ShaderCard inherits Window {
+    width: 320px;
+    height: 160px;
+    in property <float> phase: 0.25;
+    Shader {
+        x: 0px; y: 0px; width: 160px; height: 128px;
+        source: "bands.sksl";
+        color0: #341558;
+        color1: #f97e87;
+        progress: root.phase;
+        fallback: red;
+    }
+    Shader {
+        x: 160px; y: 0px; width: 160px; height: 128px;
+        source: "lens.sksl";
+        image0: @image-url("gold.svg");
+        image1: @image-url("blue.svg");
+        time: root.phase * 6.283185;
+        value0: 1;
+        fallback: red;
+    }
+    Shader {
+        x: 0px; y: 128px; width: 100px; height: 32px;
+        source: "invalid.sksl";
+        fallback: #159573;
+    }
+    Shader {
+        x: 100px; y: 128px; width: 120px; height: 32px;
+        source: "broken.sksl";
+        fallback: #136e74;
+    }
+    Shader {
+        x: 220px; y: 128px; width: 100px; height: 32px;
+        source: "lens.sksl";
+        fallback: #159573;
+    }
+}

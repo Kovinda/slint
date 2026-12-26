@@ -783,6 +783,17 @@ impl RenderText for (SharedString, Brush) {
 /// draw_rectangle should draw a rectangle in `(pos.x + rect.x, pos.y + rect.y)`
 #[allow(missing_docs)]
 pub trait ItemRenderer {
+    /// Render the shader or its fallback brush on unsupported backends.
+    fn draw_shader(
+        &mut self,
+        item: Pin<&Shader>,
+        rc: &ItemRc,
+        size: LogicalSize,
+        cache: &CachedRenderingData,
+    ) {
+        self.draw_rectangle(item, rc, size, cache);
+    }
+
     fn draw_rectangle(
         &mut self,
         rect: Pin<&dyn RenderRectangle>,

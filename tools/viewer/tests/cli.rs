@@ -620,3 +620,21 @@ fn invalid_size_is_reported() {
     assert!(stderr.contains("Invalid --size"), "stderr was:\n{stderr}");
     assert!(!out.exists(), "screenshot file should not have been written");
 }
+
+#[test]
+fn shader_requires_local_packaged_source() {
+    for (body, message) in [
+        ("", "requires a literal"),
+        ("source: root.path;", "literal relative"),
+        ("source: \"https://example.invalid/input.sksl\";", "relative .sksl"),
+        ("source: \"missing.sksl\";", "Cannot read"),
+        ("Rectangle {}", "cannot contain children"),
+    ] {
+        let file = write_slint(&format!(
+            "export component Card inherits Window {{ in property <string> path; Shader {{ {body} }} }}"
+        ));
+        let (status, _, err) = run(&["--check", file.path().to_str().unwrap()]);
+        assert_ne!(status, 0);
+        assert!(err.contains(message), "{err}");
+    }
+}

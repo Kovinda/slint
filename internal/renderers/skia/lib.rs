@@ -438,6 +438,7 @@ pub struct SkiaRenderer {
     image_cache: ItemCache<Option<skia_safe::Image>>,
     layer_cache: ItemCache<Option<(PhysicalPoint, skia_safe::Image)>>,
     lyrics_targets: itemrenderer::LyricsTargets,
+    shader_programs: itemrenderer::ShaderPrograms,
     path_cache: ItemCache<Option<(Vector2D<f32, PhysicalPx>, skia_safe::Path)>>,
     box_shadow_cache: itemrenderer::SkiaBoxShadowCache,
     text_layout_cache: sharedparley::TextLayoutCache,
@@ -489,6 +490,7 @@ impl SkiaRenderer {
             image_cache: Default::default(),
             layer_cache: Default::default(),
             lyrics_targets: Default::default(),
+            shader_programs: Default::default(),
             path_cache: Default::default(),
             box_shadow_cache: Default::default(),
             text_layout_cache: Default::default(),
@@ -628,6 +630,7 @@ impl SkiaRenderer {
         self.image_cache.clear_all();
         self.layer_cache.clear_all();
         self.lyrics_targets.clear_all();
+        self.shader_programs.clear();
         self.path_cache.clear_all();
         self.box_shadow_cache.clear();
         self.text_layout_cache.clear_all();
@@ -842,6 +845,7 @@ impl SkiaRenderer {
             &self.image_cache,
             &self.layer_cache,
             &self.lyrics_targets,
+            &self.shader_programs,
             &self.path_cache,
             &self.text_layout_cache,
             &self.box_shadow_cache,

@@ -30,6 +30,8 @@ mod artwork_mesh;
 mod lyrics_canvas;
 mod reveal;
 mod wave_track;
+mod shader;
+pub(crate) use shader::ShaderPrograms;
 pub(crate) type LyricsTargets = ItemCache<std::rc::Rc<std::cell::RefCell<lyrics_canvas::Buffers>>>;
 
 pub type SkiaBoxShadowCache = BoxShadowCache<skia_safe::Image>;
@@ -50,6 +52,7 @@ pub struct SkiaItemRenderer<'a> {
     image_cache: &'a ItemCache<Option<skia_safe::Image>>,
     layer_cache: &'a ItemCache<Option<(PhysicalPoint, skia_safe::Image)>>,
     lyrics_targets: &'a LyricsTargets,
+    shader_programs: &'a ShaderPrograms,
     path_cache: &'a ItemCache<Option<(Vector2D<f32, PhysicalPx>, skia_safe::Path)>>,
     text_layout_cache: &'a sharedparley::TextLayoutCache,
     box_shadow_cache: &'a SkiaBoxShadowCache,
@@ -79,6 +82,7 @@ impl<'a> SkiaItemRenderer<'a> {
         image_cache: &'a ItemCache<Option<skia_safe::Image>>,
         layer_cache: &'a ItemCache<Option<(PhysicalPoint, skia_safe::Image)>>,
         lyrics_targets: &'a LyricsTargets,
+        shader_programs: &'a ShaderPrograms,
         path_cache: &'a ItemCache<Option<(Vector2D<f32, PhysicalPx>, skia_safe::Path)>>,
         text_layout_cache: &'a sharedparley::TextLayoutCache,
         box_shadow_cache: &'a SkiaBoxShadowCache,
@@ -106,6 +110,7 @@ impl<'a> SkiaItemRenderer<'a> {
             image_cache,
             layer_cache,
             lyrics_targets,
+            shader_programs,
             path_cache,
             text_layout_cache,
             box_shadow_cache,
@@ -665,6 +670,18 @@ impl ItemRenderer for SkiaItemRenderer<'_> {
         self.current_state.alpha == 0.0
     }
 
+    fn draw_shader(
+        &mut self,
+        item: Pin<&i_slint_core::items::Shader>,
+        rc: &ItemRc,
+        size: LogicalSize,
+        cache: &CachedRenderingData,
+    ) {
+        if !self.draw_procedural_shader(item, size) {
+            self.draw_rectangle(item, rc, size, cache);
+        }
+    }
+
     fn draw_rectangle(
         &mut self,
         rect: Pin<&dyn i_slint_core::item_rendering::RenderRectangle>,
@@ -816,6 +833,7 @@ impl ItemRenderer for SkiaItemRenderer<'_> {
                         self.image_cache,
                         self.layer_cache,
                         self.lyrics_targets,
+                        self.shader_programs,
                         self.path_cache,
                         self.text_layout_cache,
                         self.box_shadow_cache,
@@ -1323,6 +1341,7 @@ impl<'a> LayerRenderer<'a> for SkiaItemRenderer<'a> {
             self.image_cache,
             self.layer_cache,
             self.lyrics_targets,
+            self.shader_programs,
             self.path_cache,
             self.text_layout_cache,
             self.box_shadow_cache,

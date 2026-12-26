@@ -1,0 +1,14 @@
+uniform float2 size;
+uniform float progress;
+uniform float scale;
+uniform float intensity;
+layout(color) uniform half4 color0;
+layout(color) uniform half4 color1;
+
+half4 main(float2 p) {
+    float2 uv = p / size;
+    float d = uv.y + 0.16 * sin(uv.x * 7.0 + progress * 6.28);
+    float light = smoothstep(0.0, 0.85, d) * intensity;
+    half4 c = mix(color0, color1, light);
+    return half4(c.rgb * c.a, c.a);
+}

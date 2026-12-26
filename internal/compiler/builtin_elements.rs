@@ -2707,6 +2707,28 @@ fn build(l: &mut Loader) {
         in property <length> fade-bottom-depth;
     } }
 
+    item! { Shader {
+        @constexpr in property <string> source;
+        in property <brush> fallback;
+        in property <float> time;
+        in property <float> progress;
+        in property <float> intensity: 1;
+        in property <float> value0;
+        in property <float> value1;
+        in property <float> value2;
+        in property <float> value3;
+        in property <color> color0;
+        in property <color> color1;
+        in property <image> image0;
+        in property <image> image1;
+    } }
+
+    element! {
+        /// A procedural SkSL fragment program with a fallback brush.
+        @expands_to_parent_geometry @constant_layout_info(1.)
+        Shader: Shader
+    }
+
     element! {
         /// Composite the text children as one animated, edge-faded scene on Skia.
         @expands_to_parent_geometry @constant_layout_info(1.)
