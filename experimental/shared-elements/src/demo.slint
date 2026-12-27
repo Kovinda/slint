@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
+
+component Cover inherits Rectangle {
+    in property <image> art;
+    in property <bool> calendar;
+    in property <length> rounding;
+    border-radius: rounding;
+    background: #2c243d;
+    clip: true;
+    if !calendar : Rectangle { border-radius: root.rounding; clip: true; Image { width: 100%; height: 100%; source: root.art; image-fit: cover; } }
+    if calendar : Rectangle {
+        border-radius: root.rounding; clip: true;
+        background: #fff5eb;
+        Rectangle { x: 0; y: 0; background: #e96255; height: parent.height * 0.34; }
+        Text { y: 0; text: "DEC"; height: parent.height * 0.34; color: white;
+            horizontal-alignment: center; font-weight: 700; font-size: parent.height * 0.21; }
+        Text { text: "27"; y: parent.height * 0.34; height: parent.height * 0.66;
+            horizontal-alignment: center; font-size: parent.height * 0.51; color: #312641; font-weight: 700; }
+    }
+}
+
+export component Panel inherits Window {
+    in property <bool> large;
+    in property <bool> calendar;
+    in property <bool> paint;
+    in property <bool> duplicate;
+    in property <bool> cropped;
+    in property <image> frame;
+    callback toggle();
+    callback quit();
+    title: large ? "Shared element / Popup" : "Shared element / Bar";
+    background: transparent;
+    no-frame: true;
+    width: large ? 504px : 576px;
+    height: large ? 288px : 60px;
+    default-font-family: "Segoe UI";
+    if !large : Rectangle {
+        background: #191727; border-radius: 17px;
+        border-width: 1px; border-color: #514259;
+        Text { x: 88px; text: root.calendar ? "Sunday" : "Last Light"; color: #fff4ed; font-weight: 600; font-size: 16px; }
+        Text { x: 179px; text: root.calendar ? " /   December" : " /   Aster Bay"; color: #c1b5cd; font-size: 14px; }
+        Text { x: 390px; text: root.paint ? "Expand    ↓" : "Return    ↑"; color: #ffc1a8; font-size: 14px; }
+        Rectangle {
+            x: 525px; y: 13px; width: 34px; height: 34px; border-radius: 17px;
+            background: exit-area.has-hover ? #564357 : #302b40;
+            Text { text: "×"; horizontal-alignment: center; color: #f7e8ee; font-size: 20px; }
+            exit-area := TouchArea { mouse-cursor: pointer; clicked => { root.quit(); } }
+        }
+    }
+    Rectangle {
+        opacity: root.paint ? 1 : 0;
+        if root.large : SharedElement {
+            transition-id: "shell";
+            Rectangle {
+                background: @linear-gradient(135deg, #51304a, #251e34 62%, #19182a);
+                border-width: 1px; border-color: #745165; border-radius: 28px;
+                Rectangle {
+                    width: 190px; height: 214px; x: 290px; y: 40px;
+                    Text { y: 0px; text: root.calendar ? "C A L E N D A R" : "N O W   P L A Y I N G"; font-size: 11px; font-weight: 700; color: #ffb699; }
+                    Text { y: 35px; text: root.calendar ? "Sunday" : "Last Light"; color: #fff4ee; font-size: 32px; font-weight: 700; }
+                    Text { y: 80px; text: root.calendar ? "December" : "Aster Bay"; color: #cabdd3; font-size: 18px; }
+                    Text { y: 155px; text: "Return to bar    ↑"; color: #ffcfba; font-size: 15px; font-weight: 600; }
+                }
+            }
+        }
+        Rectangle {
+            clip: true;
+            y: 0px; x: root.cropped ? 22px : 0px;
+            width: parent.width - self.x;
+            Rectangle {
+                clip: true;
+                y: 0px; height: root.cropped ? 45px : parent.height;
+                SharedElement {
+                    transition-id: "art";
+                    transition-radius: root.calendar ? 0px : root.large ? 19px : 10px;
+                    x: (root.large ? 22px : 16px) - (root.cropped ? 22px : 0px);
+                    y: root.large ? 22px : 10px;
+                    width: root.large ? 244px : root.calendar ? 40px : 56px;
+                    height: root.large ? 244px : 40px;
+                    if root.calendar : Rectangle {
+                        x: parent.width * 0.04; y: self.x; width: parent.width - self.x * 2; height: parent.height - self.y * 2;
+                        background: #fff5eb; border-radius: self.height * 0.09;
+                        drop-shadow-blur: self.height * 0.025; drop-shadow-offset-y: self.height * 0.015; drop-shadow-color: #00000066;
+                    }
+                    Cover {
+                        x: root.calendar ? parent.width * 0.04 : 0px; y: self.x;
+                        width: parent.width - self.x * 2; height: parent.height - self.y * 2;
+                        art: root.frame; calendar: root.calendar; rounding: root.calendar ? self.height * 0.09 : root.large ? 19px : 10px;
+                    }
+                }
+            }
+        }
+        if root.duplicate : SharedElement { transition-id: "art"; width: 1px; height: 1px; }
+    }
+    TouchArea { x: 0; y: 0; height: 100%; width: root.large ? 504px : 518px; mouse-cursor: pointer; clicked => { root.toggle(); } }
+}

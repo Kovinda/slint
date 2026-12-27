@@ -2669,6 +2669,9 @@ fn build(l: &mut Loader) {
     item! { Layer: Empty {
         in property <bool> cache-rendering-hint;
         in property <bool> wraps-backdrop-blur;
+        in property <string> transition-id;
+        in property <length> transition-radius;
+        out property <bool> transition-suppressed;
         in property <bool> lyrics-scene;
         in property <float> ambient-opacity;
         in property <float> ambient-radius;
@@ -2735,6 +2738,12 @@ fn build(l: &mut Loader) {
         /// Apply a single SkSL pass to the rendered children.
         @expands_to_parent_geometry @constant_layout_info(1.)
         ShaderEffect: Shader
+    }
+
+    element! {
+        /// Marks a paint endpoint for the experimental shared element coordinator.
+        @expands_to_parent_geometry @constant_layout_info(1.)
+        SharedElement: Layer
     }
 
     element! {

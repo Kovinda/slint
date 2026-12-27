@@ -738,6 +738,10 @@ impl WinitWindowAdapter {
         // Never show the window right away, as we
         //  a) need to compute the correct size based on the scale factor before it's shown on the screen (handled by set_visible)
         //  b) need to create the accesskit adapter before it's shown on the screen, as required by accesskit.
+        #[cfg(windows)]
+        if WindowInner::from_pub(self.window()).transition_overlay.get() {
+            window_attributes = window_attributes.with_active(false);
+        }
         let show_after_creation = std::mem::replace(&mut window_attributes.visible, false);
         let resizable = window_attributes.resizable;
 
@@ -1932,6 +1936,38 @@ impl WinitWindowAdapter {
                 }
             }
 
+            #[cfg(windows)]
+            if runtime_window.transition_overlay.get() {
+                use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+                use windows::Win32::Foundation::HWND;
+                use windows::Win32::UI::WindowsAndMessaging::*;
+                winit_window
+                    .set_cursor_hittest(false)
+                    .map_err(|_| PlatformError::from("Transition hit testing unavailable"))?;
+                let RawWindowHandle::Win32(handle) = winit_window
+                    .window_handle()
+                    .map_err(|_| PlatformError::from("Missing transition window"))?
+                    .as_raw()
+                else {
+                    return Err("Expected a Win32 transition window".into());
+                };
+                let hwnd = HWND(handle.hwnd.get() as *mut _);
+                // SAFETY: The adapter owns this hidden HWND on the UI thread.
+                // Install input and activation policy before the first ShowWindow.
+                unsafe {
+                    let flags =
+                        WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_TOOLWINDOW;
+                    let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                    SetWindowLongPtrW(
+                        hwnd,
+                        GWL_EXSTYLE,
+                        (style & !(WS_EX_APPWINDOW.0 as isize)) | flags.0 as isize,
+                    );
+                    if GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & flags.0 as isize != flags.0 as isize {
+                        return Err("Failed to configure transition overlay".into());
+                    }
+                }
+            }
             winit_window.set_visible(true);
 
             // X11 and Windows discard what is drawn into a window that isn't mapped,

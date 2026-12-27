@@ -1102,6 +1102,60 @@ impl i_slint_core::renderer::RendererSealed for SkiaRenderer {
         let window = window_adapter.window();
         let size = window_adapter.window().size();
 
+        // Render only the marked children. Capture never includes the desktop,
+        // siblings, or an opaque window background.
+        #[cfg(windows)]
+        if let Some((item, zoom)) =
+            WindowInner::from_pub(window).transition_snapshot.borrow().as_ref()
+        {
+            let extent = item.geometry().size;
+            let scale = window.scale_factor() * *zoom;
+            let bounds = PhysicalWindowSize::new(
+                (extent.width * scale).ceil() as u32,
+                (extent.height * scale).ceil() as u32,
+            );
+            if bounds.width == 0
+                || bounds.height == 0
+                || bounds.width > 4096
+                || bounds.height > 4096
+                || bounds.width * bounds.height > 4_194_304
+            {
+                return Err("Invalid shared element bounds".into());
+            }
+            let mut target = skia_safe::surfaces::raster(
+                &image_info(
+                    (bounds.width as i32, bounds.height as i32),
+                    skia_safe::ColorType::RGBA8888,
+                    skia_safe::AlphaType::Premul,
+                ),
+                None,
+                None,
+            )
+            .ok_or_else(|| "Failed to allocate shared element".to_string())?;
+            target.canvas().clear(skia_safe::Color::TRANSPARENT);
+            target.canvas().scale((*zoom, *zoom));
+            let mut renderer = itemrenderer::SkiaItemRenderer::new(
+                target.canvas(),
+                window,
+                None,
+                &self.image_cache,
+                &self.layer_cache,
+                &self.lyrics_targets,
+                &self.shader_programs,
+                &self.path_cache,
+                &self.text_layout_cache,
+                &self.box_shadow_cache,
+            );
+            i_slint_core::item_rendering::render_item_children(
+                &mut renderer,
+                item.item_tree(),
+                item.index() as isize,
+                &window_adapter,
+            );
+            drop(renderer);
+            return read_snapshot_pixels(&mut target, bounds);
+        }
+
         if let Some(surface) = self.surface.borrow().as_deref()
             && let Some(snapshot) = surface.render_snapshot(size, &mut |canvas, gr_context| {
                 self.render_to_canvas(

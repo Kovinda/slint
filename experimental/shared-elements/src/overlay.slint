@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
+
+export struct Bounds {
+    x: float, y: float, w: float, h: float, radius: float,
+    left: float, top: float, right: float, bottom: float,
+}
+
+export component TravelSurface inherits Window {
+    no-frame: true;
+    background: transparent;
+    title: "Shared element";
+    in property <Bounds> start;
+    in property <Bounds> end;
+    in property <Bounds> shell;
+    in property <image> pixels;
+    in property <image> companion;
+    in property <bool> with-shell;
+    in property <bool> closing;
+    in-out property <bool> inverted;
+    in property <bool> forward;
+    in property <bool> ready;
+    in property <duration> timing;
+    out property <float> progress: forward ? 1 : 0;
+    animate progress { duration: root.timing; easing: spring(0.25); }
+    private property <float> p: inverted ? 1 - progress : progress;
+    private property <float> t: clamp(p, 0, 1);
+    private property <float> fade: closing ? 1 - t : t;
+    private property <length> w: max(1px, (start.w + (end.w - start.w) * p) * 1px);
+    private property <length> h: max(1px, (start.h + (end.h - start.h) * p) * 1px);
+    private property <length> l: (start.left + (end.left - start.left) * t) * 1px;
+    private property <length> u: (start.top + (end.top - start.top) * t) * 1px;
+    if ready && with-shell && fade > 0 : Image {
+        source: root.companion;
+        image-fit: fill;
+        opacity: root.fade;
+        width: root.shell.w * 1px * (0.65 + 0.35 * root.fade);
+        height: root.shell.h * 1px * (0.25 + 0.75 * root.fade);
+        x: root.shell.x * 1px + (root.shell.w * 1px - self.width) / 2;
+        y: root.shell.y * 1px;
+    }
+    if ready : Rectangle {
+        x: (root.start.x + (root.end.x - root.start.x) * root.p) * 1px + root.l;
+        y: (root.start.y + (root.end.y - root.start.y) * root.p) * 1px + root.u
+            - 48px * root.t * (1 - root.t);
+        width: max(0px, root.w - root.l - (root.start.right + (root.end.right - root.start.right) * root.t) * 1px);
+        height: max(0px, root.h - root.u - (root.start.bottom + (root.end.bottom - root.start.bottom) * root.t) * 1px);
+        clip: true;
+        Rectangle {
+            x: -root.l; y: -root.u;
+            width: root.w; height: root.h;
+            clip: true;
+            border-radius: clamp((root.start.radius + (root.end.radius - root.start.radius) * root.t) * 1px, 0px, min(self.width, self.height) / 2);
+            Image { width: 100%; height: 100%; source: root.pixels; image-fit: cover; }
+        }
+    }
+}

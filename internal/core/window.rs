@@ -682,6 +682,18 @@ impl ImageOverlay {
 
 /// Inner datastructure for the [`crate::api::Window`]
 pub struct WindowInner {
+    /// Whether this window has submitted a frame with the supporting renderer.
+    #[cfg(target_os = "windows")]
+    pub transition_capable: Cell<bool>,
+    /// The Windows OpenGL backend signals a lease only after swapping a drawn frame.
+    #[cfg(target_os = "windows")]
+    pub transition_lease: RefCell<Option<Rc<dyn Fn()>>>,
+    #[cfg(target_os = "windows")]
+    /// Mark a transient, nonactivating window before the backend maps it.
+    pub transition_overlay: Cell<bool>,
+    #[cfg(target_os = "windows")]
+    /// Subtree selected for one isolated renderer snapshot.
+    pub transition_snapshot: RefCell<Option<(ItemRc, f32)>>,
     window_adapter_weak: Weak<dyn WindowAdapter>,
     component: RefCell<ItemTreeWeak>,
     /// When the window is visible, keep a strong reference, and keep the event loop running
@@ -764,6 +776,14 @@ impl WindowInner {
         }
 
         Self {
+            #[cfg(target_os = "windows")]
+            transition_capable: Default::default(),
+            #[cfg(target_os = "windows")]
+            transition_lease: Default::default(),
+            #[cfg(target_os = "windows")]
+            transition_overlay: Default::default(),
+            #[cfg(target_os = "windows")]
+            transition_snapshot: Default::default(),
             window_adapter_weak,
             component: Default::default(),
             strong_component_ref: Default::default(),

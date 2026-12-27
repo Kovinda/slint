@@ -144,6 +144,11 @@ impl super::Surface for OpenGLSurface {
         self.lyrics_frame.set(false);
 
         skia_canvas.save();
+        // Capture the lease before drawing. A replacement during rendering must
+        // wait for its own frame, even if this swap succeeds.
+        #[cfg(windows)]
+        let lease =
+            i_slint_core::window::WindowInner::from_pub(_window).transition_lease.borrow().clone();
         let result = callback(
             skia_canvas,
             Some(gr_context),
@@ -162,9 +167,9 @@ impl super::Surface for OpenGLSurface {
         // reject interval changes; don't retry a rejected request every frame.
         #[cfg(windows)]
         {
-            let lyrics = self.lyrics_frame.get();
-            if self.nonblocking_swap.replace(lyrics) != lyrics {
-                let interval = if lyrics {
+            let nonblocking = self.lyrics_frame.get() || lease.is_some();
+            if self.nonblocking_swap.replace(nonblocking) != nonblocking {
+                let interval = if nonblocking {
                     glutin::surface::SwapInterval::DontWait
                 } else {
                     glutin::surface::SwapInterval::Wait(NonZeroU32::MIN)
@@ -172,11 +177,18 @@ impl super::Surface for OpenGLSurface {
                 let _ = self.glutin_surface.set_swap_interval(current_context, interval);
             }
         }
-        self.glutin_surface.swap_buffers(current_context).map(|_| DrawOutcome::Success).map_err(
-            |glutin_error| {
+        self.glutin_surface.swap_buffers(current_context).map_err(
+            |glutin_error| -> PlatformError {
                 format!("Skia OpenGL Renderer: Error swapping buffers: {glutin_error}").into()
             },
-        )
+        )?;
+        #[cfg(windows)]
+        i_slint_core::window::WindowInner::from_pub(_window).transition_capable.set(true);
+        #[cfg(windows)]
+        if let Some(swapped) = lease {
+            swapped();
+        }
+        Ok(DrawOutcome::Success)
     }
 
     fn resize_event(&self, size: PhysicalWindowSize) -> Result<(), PlatformError> {

@@ -1123,6 +1123,9 @@ declare_item_vtable! {
 #[pin]
 /// The Layer Item is not meant to be used directly by the .slint code, instead, the `layer: xxx` property should be used
 pub struct Layer {
+    pub transition_id: Property<SharedString>,
+    pub transition_radius: Property<crate::lengths::LogicalLength>,
+    pub transition_suppressed: Property<bool>,
     pub lyrics_scene: Property<bool>,
     pub ambient_opacity: Property<f32>,
     pub ambient_radius: Property<f32>,
@@ -1233,6 +1236,9 @@ impl Item for Layer {
         self_rc: &ItemRc,
         size: LogicalSize,
     ) -> RenderingResult {
+        if self.transition_suppressed() {
+            return RenderingResult::ContinueRenderingWithoutChildren;
+        }
         backend.visit_layer(self, self_rc, size)
     }
 
