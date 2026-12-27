@@ -3817,6 +3817,7 @@ name = "slint-shared-elements"
 version = "0.1.0"
 dependencies = [
  "i-slint-core",
+ "i-slint-renderer-skia",
  "raw-window-handle",
  "slint",
  "windows",

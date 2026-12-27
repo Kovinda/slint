@@ -115,3 +115,35 @@ Only the fork's Windows Skia OpenGL backend signals the lease. Other
 platforms and windows without a successful OpenGL swap return Unsupported. Do not depend on live subtree migration,
 native shared textures, desktop capture, backdrop filters or a persistent
 overlay pool beyond the return interval. See the [design](../../docs/development/shared-element-transitions.md).
+
+## Verify uploads and context recovery on Windows
+
+Run from this directory. Use a local video path. The demo converts the
+clip to 512 × 288 RGBA frames, the only textures of that size in this fixture.
+
+```powershell
+$env:SLINT_BACKEND = "winit-skia-opengl"
+$clip = "C:\clips\example.mp4"
+cargo run --release --locked --features gl-probe --bin demo -- --script
+cargo run --release --locked --features gl-probe --bin demo -- --script --video $clip
+cargo run --release --locked --features gl-probe --bin demo -- --script --video $clip --force-gl-loss
+```
+
+The optional probe counts Skia's WGL calls to `glTexImage2D` and
+`glTexSubImage2D`. Null allocations without an unpack buffer, other texture
+sizes, pending GL errors and transfer errors have separate counters. The
+calendar control must record zero video transfers. The video test requires
+successful full-size transfers and swaps on all three windows. Values count
+API submissions. They cannot reveal private driver copies or physical bus
+traffic. The probe reads GL error state and adds overhead. Omit the feature
+for ordinary rendering and timing measurements.
+
+With `--force-gl-loss`, each window must first submit at least four video
+uploads. During an active transition the test abandons its Skia direct
+context. The renderer rebuilds the GL context on the existing window
+surface, discards context-local caches and redraws. The test requires a
+distinct WGL handle, new uploads and successful swaps for every replacement.
+Roles 0, 1 and 2 are the bar, popup and overlay. The test runs inside the
+demo and never resets the display adapter. It covers recoverable context
+loss while the native surface remains usable. It does not exercise device
+removal or a failed attempt to bind a replacement.

@@ -52,6 +52,8 @@ impl Drop for GlutinContext {
 /// This surface type renders into the given window with OpenGL, using glutin and glow libraries.
 pub struct OpenGLSurface {
     #[cfg(windows)]
+    native_window: raw_window_handle::RawWindowHandle,
+    #[cfg(windows)]
     lyrics_frame: std::cell::Cell<bool>,
     #[cfg(windows)]
     nonblocking_swap: std::cell::Cell<bool>,
@@ -63,6 +65,48 @@ pub struct OpenGLSurface {
 }
 
 impl super::Surface for OpenGLSurface {
+    #[cfg(windows)]
+    fn recover_transition_context(
+        &mut self,
+        window: &Window,
+        size: PhysicalWindowSize,
+    ) -> Result<bool, PlatformError> {
+        use i_slint_core::window::WindowInner;
+        self.ensure_context_current()?;
+        let inner = WindowInner::from_pub(window);
+        #[cfg(feature = "transition-probe")]
+        if crate::transition_probe::force_loss(window) {
+            self.gr_context.get_mut().abandon();
+        }
+        if !self.gr_context.get_mut().abandoned() {
+            return Ok(false);
+        }
+        inner.transition_capable.set(false);
+        let config = self.glutin_context.config();
+        let attributes = ContextAttributesBuilder::new()
+            .with_context_api(self.glutin_context.context_api())
+            .build(Some(self.native_window));
+        // SAFETY: the window surface still owns the same pixel format and
+        // the adapter keeps its HWND alive throughout this synchronous draw.
+        let replacement = unsafe { config.display().create_context(&config, &attributes) }
+            .map_err(|e| format!("Failed to replace lost GL context: {e}"))?;
+        // Keep the native surface. WGL cannot change an existing HWND's pixel format.
+        let current = replacement
+            .make_current(&self.glutin_surface)
+            .map_err(|e| format!("Failed to bind replacement GL context: {e}"))?;
+        let (fb, gr, surface) = Self::create_skia_state(&current, size)?;
+        *self.surface.get_mut() = surface;
+        *self.gr_context.get_mut() = gr;
+        self.fb_info = fb;
+        // make_current already unbound the old context. Drop its handle
+        // directly so the wrapper does not unbind the replacement.
+        drop(self.glutin_context.0.replace(current));
+        self.nonblocking_swap.set(false);
+        #[cfg(feature = "transition-probe")]
+        crate::transition_probe::replaced(window);
+        Ok(true)
+    }
+
     #[cfg(windows)]
     fn mark_lyrics_frame(&self) {
         self.lyrics_frame.set(true);
@@ -143,6 +187,8 @@ impl super::Surface for OpenGLSurface {
         #[cfg(windows)]
         self.lyrics_frame.set(false);
 
+        #[cfg(all(windows, feature = "transition-probe"))]
+        crate::transition_probe::begin_draw(_window);
         skia_canvas.save();
         // Capture the lease before drawing. A replacement during rendering must
         // wait for its own frame, even if this swap succeeds.
@@ -188,6 +234,8 @@ impl super::Surface for OpenGLSurface {
         if let Some(swapped) = lease {
             swapped();
         }
+        #[cfg(all(windows, feature = "transition-probe"))]
+        crate::transition_probe::swapped(_window);
         Ok(DrawOutcome::Success)
     }
 
@@ -285,6 +333,8 @@ impl OpenGLSurface {
             .display_handle()
             .map_err(|e| format!("error obtaining display handle for skia opengl renderer: {e}"))?;
 
+        #[cfg(windows)]
+        let native_window = window_handle.as_raw();
         let (current_glutin_context, glutin_surface) = Self::init_glutin(
             window_handle,
             display_handle,
@@ -297,6 +347,30 @@ impl OpenGLSurface {
 
         glutin_surface.resize(&current_glutin_context, width, height);
 
+        let (fb_info, gr_context, surface) =
+            Self::create_skia_state(&current_glutin_context, size)?;
+        Ok(Self {
+            #[cfg(windows)]
+            native_window,
+            #[cfg(windows)]
+            lyrics_frame: Default::default(),
+            #[cfg(windows)]
+            nonblocking_swap: Default::default(),
+            fb_info,
+            surface: RefCell::new(surface),
+            gr_context: RefCell::new(gr_context),
+            glutin_context: GlutinContext::new(current_glutin_context),
+            glutin_surface,
+        })
+    }
+
+    fn create_skia_state(
+        current_glutin_context: &glutin::context::PossiblyCurrentContext,
+        size: PhysicalWindowSize,
+    ) -> Result<
+        (skia_safe::gpu::gl::FramebufferInfo, skia_safe::gpu::DirectContext, skia_safe::Surface),
+        PlatformError,
+    > {
         let gl = unsafe {
             glow::Context::from_loader_function_cstr(|name| {
                 current_glutin_context.display().get_proc_address(name) as *const _
@@ -319,6 +393,10 @@ impl OpenGLSurface {
         };
 
         let gl_interface = skia_safe::gpu::gl::Interface::new_load_with_cstr(|name| {
+            #[cfg(all(windows, feature = "transition-probe"))]
+            if let Some(proc) = crate::transition_probe::proc_address(name) {
+                return proc;
+            }
             current_glutin_context.display().get_proc_address(name) as *const _
         })
         .ok_or_else(|| {
@@ -345,24 +423,13 @@ impl OpenGLSurface {
 
         let surface = Self::create_internal_surface(
             fb_info,
-            &current_glutin_context,
+            current_glutin_context,
             &mut gr_context,
             width,
             height,
-        )?
-        .into();
+        )?;
 
-        Ok(Self {
-            #[cfg(windows)]
-            lyrics_frame: Default::default(),
-            #[cfg(windows)]
-            nonblocking_swap: Default::default(),
-            fb_info,
-            surface,
-            gr_context: RefCell::new(gr_context),
-            glutin_context: GlutinContext::new(current_glutin_context),
-            glutin_surface,
-        })
+        Ok((fb_info, gr_context, surface))
     }
 
     fn init_glutin(

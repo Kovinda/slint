@@ -103,6 +103,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let calendar = clip.is_none();
     let bar = Panel::new()?;
     let popup = Panel::new()?;
+    #[cfg(all(windows, feature = "gl-probe"))]
+    i_slint_renderer_skia::transition_probe::start(
+        bar.window(),
+        popup.window(),
+        flag("--force-gl-loss"),
+    );
+    #[cfg(not(all(windows, feature = "gl-probe")))]
+    if flag("--force-gl-loss") {
+        return Err("Use --features gl-probe on Windows".into());
+    }
     popup.set_large(true);
     bar.set_paint(true);
     bar.set_cropped(flag("--crop"));
@@ -366,6 +376,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     video_timer.stop();
     active.take();
     Transition::release_idle();
+    #[cfg(all(windows, feature = "gl-probe"))]
+    if !i_slint_renderer_skia::transition_probe::finish(!calendar) {
+        return Err("GL probe did not verify the requested path".into());
+    }
     if let Some(ui) = popup.take() {
         ui.hide()?;
     }

@@ -27,6 +27,8 @@ image-pixel-format-rgb565 = ["i-slint-core/image-pixel-format-rgb565"]
 wayland = ["glutin/wayland", "softbuffer/wayland", "softbuffer/wayland-dlopen"]
 x11 = ["glutin/x11", "glutin/glx", "softbuffer/x11", "softbuffer/x11-dlopen"]
 opengl = []
+# Standalone Windows GL accounting and fault injection only.
+transition-probe = ["opengl"]
 # `vulkan-portability` is how wgpu compiles its Vulkan backend on Apple platforms (MoltenVK).
 # It feeds an apple-target-gated dependency of wgpu-core, so it's inert elsewhere.
 vulkan = [

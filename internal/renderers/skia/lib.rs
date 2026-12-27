@@ -46,6 +46,9 @@ pub mod software_surface;
 #[cfg(any(not(target_vendor = "apple"), target_os = "macos"))]
 pub mod opengl_surface;
 
+#[cfg(all(windows, feature = "transition-probe"))]
+pub mod transition_probe;
+
 #[cfg(skia_wgpu_vulkan)]
 mod vulkan_handle;
 #[cfg(feature = "wgpu-29")]
@@ -751,6 +754,28 @@ impl SkiaRenderer {
         translation: (f32, f32),
         surface_size: PhysicalWindowSize,
     ) -> Result<DrawOutcome, i_slint_core::platform::PlatformError> {
+        #[cfg(windows)]
+        {
+            let adapter = self.window_adapter()?;
+            let window = adapter.window();
+            // An abandoned context must never acknowledge a landing. Rebuild
+            // the resources and let the next full draw carry the same lease.
+            if WindowInner::from_pub(window).transition_lease.borrow().is_some()
+                && let Some(surface) = self.surface.borrow_mut().as_mut()
+                && surface.recover_transition_context(window, surface_size)?
+            {
+                self.clear_graphics_caches();
+                self.rendering_first_time.set(true);
+                if let Some(state) = self.partial_rendering_state() {
+                    state.mark_dirty_region(
+                        LogicalRect::from_size(i_slint_core::lengths::logical_size_from_api(
+                            surface_size.to_logical(window.scale_factor()),
+                        ))
+                        .into(),
+                    );
+                }
+            }
+        }
         let surface = self.surface.borrow();
         let Some(surface) = surface.as_ref() else { return Ok(DrawOutcome::Success) };
         self.invoke_rendering_notifier_setup(surface.as_ref())?;
@@ -1210,6 +1235,16 @@ impl Drop for SkiaRenderer {
 /// This trait represents the interface between the Skia renderer and the underlying rendering surface, such as a window
 /// with a metal layer, a wayland window with an OpenGL context, etc.
 pub trait Surface {
+    /// Recreate lost context-local resources before a shared-element draw.
+    #[cfg(windows)]
+    fn recover_transition_context(
+        &mut self,
+        _window: &i_slint_core::api::Window,
+        _size: PhysicalWindowSize,
+    ) -> Result<bool, PlatformError> {
+        Ok(false)
+    }
+
     /// The current draw includes a continuously animated lyrics viewport.
     fn mark_lyrics_frame(&self) {}
 

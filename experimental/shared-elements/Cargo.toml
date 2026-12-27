@@ -6,6 +6,9 @@ publish = false
 
 [workspace]
 
+[features]
+gl-probe = ["dep:i-slint-renderer-skia"]
+
 [dependencies]
 slint = { path = "../../api/rs/slint", default-features = false, features = ["std", "backend-winit", "accessibility-debug-only", "compat-1-2", "system-tray", "raw-window-handle-06", "renderer-skia-opengl"] }
 i-slint-core = { path = "../../internal/core", default-features = false }
@@ -19,4 +22,5 @@ panic = "abort"
 strip = true
 
 [target.'cfg(windows)'.dependencies]
+i-slint-renderer-skia = { path = "../../internal/renderers/skia", optional = true, default-features = false, features = ["transition-probe"] }
 windows = { version = "0.62.2", features = ["Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
