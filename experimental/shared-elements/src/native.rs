@@ -186,6 +186,27 @@ fn evict() {
 }
 fn park(layer: TravelSurface) {
     evict();
+    // A parked surface must never stay above other applications.
+    let Ok(handle) = hwnd(layer.window()) else {
+        let _ = layer.hide();
+        return;
+    };
+    // SAFETY: The layer owns this HWND on the current UI thread.
+    let reset = unsafe {
+        SetWindowPos(
+            handle,
+            Some(HWND_NOTOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+        )
+    };
+    if reset.is_err() {
+        let _ = layer.hide();
+        return;
+    }
     layer.set_ready(false);
     layer.set_pixels(Image::default());
     layer.set_companion(Image::default());
@@ -351,6 +372,10 @@ impl State {
                 // SAFETY: the first transparent swap established our own HWND.
                 // Place it once, without activation or a persistent topmost flag.
                 let placed = unsafe {
+                    // Follow a topmost pair without promoting ordinary transitions.
+                    let topmost = [self.from.handle, self.to.handle].iter().all(|&endpoint| {
+                        GetWindowLongPtrW(endpoint, GWL_EXSTYLE) & WS_EX_TOPMOST.0 as isize != 0
+                    });
                     let style = GetWindowLongPtrW(h, GWL_EXSTYLE);
                     let flags =
                         WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
@@ -363,7 +388,7 @@ impl State {
                         |_| {
                             SetWindowPos(
                                 h,
-                                Some(HWND_TOP),
+                                Some(if topmost { HWND_TOPMOST } else { HWND_TOP }),
                                 r.x,
                                 r.y,
                                 r.w as i32,
