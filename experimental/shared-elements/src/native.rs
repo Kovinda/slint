@@ -266,6 +266,9 @@ struct State {
     started: std::time::Instant,
     phase: Cell<Phase>,
     goal: Cell<Side>,
+    // Keep only the newest sample while the overlay or endpoints prepare.
+    host_phase: Option<Cell<f32>>,
+    ready: Cell<Option<Box<dyn FnOnce()>>>,
     epoch: Cell<u64>,
     stream: Cell<Option<(u64, u64)>>,
     deadline: Timer,
@@ -304,6 +307,7 @@ impl State {
             eprintln!("finish {}", self.started.elapsed().as_micros())
         }
         self.deadline.stop();
+        self.ready.take();
         self.epoch.set(self.epoch.get() + 1);
         self.from.release();
         self.to.release();
@@ -398,9 +402,16 @@ impl State {
     }
     fn start_motion(self: &Rc<Self>, layer: &TravelSurface) {
         self.phase.set(Phase::Flying);
-        layer.set_forward((self.goal.get() == Side::Destination) != layer.get_inverted());
+        if let Some(sample) = &self.host_phase {
+            layer.set_host_phase(sample.get());
+        } else {
+            layer.set_forward((self.goal.get() == Side::Destination) != layer.get_inverted());
+        }
         self.watchdog(self.timeout);
         self.arm(layer.window());
+        if let Some(ready) = self.ready.take() {
+            ready();
+        }
     }
     fn swapped(self: &Rc<Self>, receipt: Receipt) {
         if !receipt.current(self.epoch.get(), self.phase.get()) {
@@ -469,8 +480,12 @@ impl State {
                 } else {
                     0.
                 };
+                if self.host_phase.is_some() && receipt.progress != target {
+                    // The host will submit the next sample. Don't redraw a held pose.
+                    return;
+                }
                 if receipt.progress != target
-                    || layer.window().has_active_animations()
+                    || (self.host_phase.is_none() && layer.window().has_active_animations())
                     || !receipt.matches(self.stream.get())
                 {
                     self.arm(layer.window());
@@ -551,6 +566,30 @@ impl Transition {
         frame: Option<Frame>,
         done: impl FnOnce(Outcome) + 'static,
     ) -> Result<Self, Error> {
+        Self::begin_inner(from, to, options, frame, done, None)
+    }
+    /// Use host samples instead of the overlay spring. Zero is the original
+    /// source and one is the original destination, even after a reversal.
+    /// Start the host clock in `ready` after the source suppression swap.
+    pub fn begin_driven(
+        from: &Window,
+        to: &Window,
+        options: Options<'_>,
+        frame: Option<Frame>,
+        ready: impl FnOnce() + 'static,
+        done: impl FnOnce(Outcome) + 'static,
+    ) -> Result<Self, Error> {
+        Self::begin_inner(from, to, options, frame, done, Some(Box::new(ready)))
+    }
+    fn begin_inner(
+        from: &Window,
+        to: &Window,
+        options: Options<'_>,
+        frame: Option<Frame>,
+        done: impl FnOnce(Outcome) + 'static,
+        ready: Option<Box<dyn FnOnce()>>,
+    ) -> Result<Self, Error> {
+        let driven = ready.is_some();
         let started = std::time::Instant::now();
         if options.reduced_motion || options.duration.is_zero() {
             return Err(Error::Disabled);
@@ -614,7 +653,10 @@ impl Transition {
             None
         };
         let layer = acquire()?;
-        layer.set_inverted(layer.get_progress() == 1.);
+        // A pooled surface may still hold the other mode's last sample.
+        layer.set_driven(driven);
+        layer.set_host_phase(0.);
+        layer.set_inverted(!driven && layer.get_progress() == 1.);
         layer.set_closing(false);
         let window = layer.window();
         WindowInner::from_pub(window).transition_overlay.set(true);
@@ -646,6 +688,8 @@ impl Transition {
             started,
             phase: Cell::new(Phase::Mounting),
             goal: Cell::new(Side::Destination),
+            host_phase: driven.then(|| Cell::new(0.)),
+            ready: Cell::new(ready),
             epoch: Cell::new(0),
             stream: Cell::new(stream),
             deadline: Timer::default(),
@@ -659,6 +703,38 @@ impl Transition {
         s.watchdog(Duration::from_millis(500));
         s.arm(window);
         Ok(Self(s))
+    }
+    /// Submit an absolute host sample. Repeated samples don't schedule draws.
+    pub fn drive(&self, progress: f32) -> bool {
+        let s = &self.0;
+        let Some(sample) = &s.host_phase else { return false };
+        if !progress.is_finite() || matches!(s.phase.get(), Phase::Landing | Phase::Done) {
+            return false;
+        }
+        let progress = progress.clamp(0., 1.);
+        if sample.replace(progress) == progress {
+            return true;
+        }
+        if s.phase.get() == Phase::Flying
+            && let Some(layer) = s.layer.borrow().as_ref()
+        {
+            layer.set_host_phase(progress);
+            s.arm(layer.window());
+        }
+        true
+    }
+    /// Retarget the host clock without changing the pose. Pass the full
+    /// duration for this direction and animate over the returned remainder.
+    pub fn retarget(&self, goal: Side, duration: Duration) -> Option<Duration> {
+        let sample = self.0.host_phase.as_ref()?.get();
+        if !self.active() {
+            return None;
+        }
+        if goal != self.0.goal.get() {
+            self.reverse();
+        }
+        let distance = if goal == Side::Source { sample } else { 1. - sample };
+        Some(if self.active() { duration.mul_f64(distance.into()) } else { Duration::ZERO })
     }
     pub fn reverse(&self) {
         let s = &self.0;

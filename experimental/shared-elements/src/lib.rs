@@ -74,6 +74,22 @@ impl Transition {
     ) -> Result<Self, Error> {
         Err(Error::Unsupported)
     }
+    pub fn begin_driven(
+        _: &Window,
+        _: &Window,
+        _: Options<'_>,
+        _: Option<Frame>,
+        _: impl FnOnce() + 'static,
+        _: impl FnOnce(Outcome) + 'static,
+    ) -> Result<Self, Error> {
+        Err(Error::Unsupported)
+    }
+    pub fn drive(&self, _: f32) -> bool {
+        false
+    }
+    pub fn retarget(&self, _: Side, _: Duration) -> Option<Duration> {
+        None
+    }
     pub fn prewarm(_: &Window, _: &Window, _: &str) -> Result<(), Error> {
         Err(Error::Unsupported)
     }

@@ -80,6 +80,36 @@ See [the Rust example](src/bin/demo.rs) for wiring.
   Avoid holding a mutable application borrow across a call that can finish
   synchronously.
 
+## Drive the overlay from a host animation
+
+Use `Transition::begin_driven(from, to, options, frame, ready, done)` when
+another component owns the animation. Existing `begin` callers keep the
+autonomous spring. Both paths use the same overlay pool and swap checks.
+
+1. Keep both endpoints at their final layout positions. Start the host
+   animation in the one-shot `ready` callback after the source suppression
+   swap. This avoids skipping the opening frames on a cold mount. If the
+   host already runs, submit samples immediately. Only the latest survives
+   preparation. If the transition ends before readiness, handle the ordinary
+   UI state in `done`. Capture weak handles in both callbacks.
+2. On each host animation change, call `drive(phase)` on the UI thread.
+   Use the same shaped phase as the popup. Zero always means the original
+   source and one the original destination. For a new popup-to-bar flight
+   use `1 - expansion`. Keep this mapping through reversals. The overlay
+   uses one clamped sample for position, size, corner radius, clipping and
+   companion opacity. Nonfinite input is rejected. Equal samples are free.
+3. To change direction, call `retarget(side, full_duration)`. Start the
+   host's next segment at its current value. For example, returning from
+   0.25 to the source with a 380 ms full close takes 95 ms. Retargeting to
+   the destination from there with a 520 ms full open takes 390 ms.
+   If the host already computes the remainder, call `reverse()` once per
+   direction change instead. Reversing before the overlay takes ownership
+   settles back at the source.
+4. Submit the exact endpoint and let the normal swap acknowledgments finish.
+   The overlay doesn't poll between samples. Live frames still redraw and
+   the bounded safety timeout still applies. Set `options.duration` to the
+   longer direction's duration. Cancel if the host abandons the animation.
+
 ## Lifecycle
 
 ```text

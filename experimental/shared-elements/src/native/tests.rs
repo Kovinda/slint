@@ -60,6 +60,8 @@ fn delayed_swaps() {
     let mut flight = None::<Transition>;
     let mut stage = 0;
     let mut stale = None;
+    let mut held_epoch = 0;
+    let ready = Rc::new(Cell::new(false));
     let start = std::time::Instant::now();
     timer.start(TimerMode::Repeated, Duration::from_millis(40), move || {
         assert!(start.elapsed() < Duration::from_secs(6), "stuck at {stage}");
@@ -84,11 +86,26 @@ fn delayed_swaps() {
             );
             return;
         }
-        let Some(receipt) = HELD.take() else { return };
         let t = flight.as_ref().unwrap();
         let s = &t.0;
+        if stage == 7 {
+            // One timer interval later the host hasn't submitted another frame.
+            assert_eq!(s.epoch.get(), held_epoch);
+            assert!(HELD.take().is_none());
+            assert!(!s.layer.borrow().as_ref().unwrap().window().has_active_animations());
+            let ms = Duration::from_millis;
+            assert_eq!(t.retarget(Side::Source, ms(380)), Some(ms(95)));
+            assert_eq!(t.retarget(Side::Destination, ms(520)), Some(ms(390)));
+            assert_eq!(s.layer.borrow().as_ref().unwrap().get_progress(), 0.25);
+            assert!(t.drive(0.75));
+            stage += 1;
+            return;
+        }
+        let Some(receipt) = HELD.take() else { return };
         match stage {
             0 => {
+                assert!(!t.drive(0.5));
+                assert!(t.retarget(Side::Source, Duration::from_millis(380)).is_none());
                 assert!(!suppressed(&s.from) && suppressed(&s.to));
                 for panel in [&bar, &popup] {
                     panel.set_frame(frame(2).image);
@@ -141,6 +158,60 @@ fn delayed_swaps() {
                         WindowInner::from_pub(panel.window()).transition_lease.borrow().is_none()
                     );
                 }
+                assert_eq!(result.take(), Some(Outcome { side: Side::Source, error: None }));
+                GATE.set(Some(Phase::Flying));
+                let done = result.clone();
+                let signal = ready.clone();
+                let driven = Transition::begin_driven(
+                    bar.window(),
+                    popup.window(),
+                    Options::new("art"),
+                    Some(frame(3)),
+                    move || assert!(!signal.replace(true)),
+                    move |o| assert!(done.replace(Some(o)).is_none()),
+                )
+                .unwrap();
+                assert!(driven.drive(0.125));
+                assert!(driven.drive(0.25));
+                assert!(!driven.drive(f32::NAN));
+                assert!(!ready.get());
+                flight = Some(driven);
+            }
+            6 => {
+                assert!(ready.get());
+                assert_eq!(receipt.progress, 0.25);
+                held_epoch = receipt.epoch;
+                s.swapped(receipt);
+                assert!(t.drive(0.25));
+            }
+            8 => {
+                assert_eq!(receipt.progress, 0.75);
+                let ms = Duration::from_millis;
+                assert_eq!(t.retarget(Side::Source, ms(380)), Some(ms(285)));
+                s.swapped(receipt);
+                assert_eq!(s.phase.get(), Phase::Flying);
+                assert!(t.drive(0.5));
+            }
+            9 => {
+                assert_eq!(receipt.progress, 0.5);
+                assert_eq!(
+                    t.retarget(Side::Destination, Duration::from_millis(520)),
+                    Some(Duration::from_millis(260))
+                );
+                GATE.set(Some(Phase::Landing));
+                assert!(t.drive(1.1));
+            }
+            10 => {
+                assert_eq!(receipt.progress, 1.);
+                assert!(!t.drive(0.9));
+                t.reverse();
+                s.swapped(receipt);
+                assert!(t.drive(-0.1));
+            }
+            11 => {
+                assert_eq!(receipt.progress, 0.);
+                s.swapped(receipt);
+                assert!(!t.drive(0.5));
                 GATE.set(None);
                 Transition::release_idle();
                 slint::quit_event_loop().unwrap();

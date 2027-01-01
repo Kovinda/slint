@@ -20,8 +20,11 @@ export component TravelSurface inherits Window {
     in property <bool> forward;
     in property <bool> ready;
     in property <duration> timing;
-    out property <float> progress: forward ? 1 : 0;
-    animate progress { duration: root.timing; easing: spring(0.25); }
+    in property <bool> driven;
+    in property <float> host-phase;
+    private property <float> spring-phase: forward ? 1 : 0;
+    animate spring-phase { duration: root.timing; easing: spring(0.25); }
+    out property <float> progress: driven ? host-phase : spring-phase;
     private property <float> p: inverted ? 1 - progress : progress;
     private property <float> t: clamp(p, 0, 1);
     private property <float> fade: closing ? 1 - t : t;
