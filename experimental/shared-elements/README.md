@@ -83,22 +83,35 @@ See [the Rust example](src/bin/demo.rs) for wiring.
 ## Lifecycle
 
 ```text
-idle -> mount -> prepare -> overlay swap -> fly -> settle -> destination swap -> done
-           |                         ^       |
-           +-- reverse -> source     +-------+ reverse
-           |                         |       |
-           +------ cancel / loss / timeout --+----> release -> ordinary UI
+mount -> prepare -> overlay swap -> source suppression swap -> fly
+fly -> final overlay swap -> destination swap -> release
 ```
 
-The first transparent swap establishes the native handle. The next swap draws the source pixels before the original disappears.
-A swap lease captured before drawing identifies the transaction. Reversal
-invalidates queued acknowledgments. Only a successful OpenGL swap signals
-the lease. A successful submission still needs independent compositor checks. A
+The first transparent swap establishes the native handle. The overlay draws
+the source pixels before the original disappears. It stays at the source
+until the outgoing window swaps without its original. A reversal during
+that wait changes the goal. A reversal during landing first suppresses the
+newly visible endpoint and waits for its swap.
+
+Update both endpoints with the same image on the UI thread before calling
+`update`. Continue through landing. The coordinator tags each content draw
+with the stream generation, sequence and lease epoch. A newer frame
+supersedes outstanding content acknowledgments. The overlay stays until the
+arriving window swaps with the current lease. The coordinator cannot inspect
+an application's image bindings or guarantee desktop scanout. Only a
+successful OpenGL swap signals the lease. A
 bounded watchdog handles missing acknowledgments. Cleanup restores paint,
 releases image references and parks at most one transparent return surface
 for three seconds. Call `Transition::release_idle()` when shutting down or
 when keeping a surface warm would be inappropriate. A subsequent endpoint
 draw restores normal swap pacing.
+
+On an interactive Windows desktop, run the delayed acknowledgment regression
+with `SLINT_BACKEND=winit-skia-opengl` and
+`cargo test --locked --lib delayed_swaps -- --ignored`. It holds actual swap
+callbacks, changes the live frame during preparation and landing, then
+reverses and replays a stale callback. It checks suppression, single
+completion and release of both endpoint leases.
 
 The overlay receives no keyboard focus or mouse input. The host retains
 input, accessibility, dismissal and stacking policy for the real windows.

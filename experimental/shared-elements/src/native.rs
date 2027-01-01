@@ -17,6 +17,9 @@ use windows::Win32::{
     UI::WindowsAndMessaging::*,
 };
 
+#[cfg(test)]
+mod tests;
+
 // A borrowed GL name cannot cross the independent WGL contexts. Reject
 // incompatible handles before Skia sees them, even on the first frame.
 fn portable(image: &Image) -> bool {
@@ -227,9 +230,29 @@ fn acquire() -> Result<TravelSurface, Error> {
 enum Phase {
     Mounting,
     Preparing,
+    Suppressing,
     Flying,
     Landing,
     Done,
+}
+
+// The UI thread may receive another frame or reverse before the queued
+// callback runs. Only the draw that acquired this lease can acknowledge it.
+#[derive(Clone, Copy)]
+struct Receipt {
+    epoch: u64,
+    stream: Option<(u64, u64)>,
+    progress: f32,
+}
+
+impl Receipt {
+    fn current(&self, epoch: u64, phase: Phase) -> bool {
+        self.epoch == epoch && phase != Phase::Done
+    }
+
+    fn matches(&self, stream: Option<(u64, u64)>) -> bool {
+        self.stream == stream
+    }
 }
 type Completion = Box<dyn FnOnce(Outcome)>;
 struct State {
@@ -325,23 +348,37 @@ impl State {
     fn arm(self: &Rc<Self>, w: &Window) {
         let epoch = self.epoch.get() + 1;
         self.epoch.set(epoch);
+        let stream = self.stream.get();
         let weak = Rc::downgrade(self);
         let pending = Cell::new(false);
         WindowInner::from_pub(w).transition_lease.replace(Some(Rc::new(move || {
             if pending.replace(true) {
                 return;
             }
-            if let Some(s) = weak.upgrade()
-                && s.trace
-            {
-                eprintln!("swap {epoch} {:?} {}", s.phase.get(), s.started.elapsed().as_micros());
+            let Some(s) = weak.upgrade() else { return };
+            if epoch != s.epoch.get() {
+                return;
+            }
+            let layer = s.layer.borrow();
+            let Some(layer) = layer.as_ref() else { return };
+            let receipt = Receipt { epoch, stream, progress: layer.get_progress() };
+            if s.trace {
+                eprintln!(
+                    "swap {epoch} {:?} {} frame={:?} progress={}",
+                    s.phase.get(),
+                    s.started.elapsed().as_micros(),
+                    receipt.stream,
+                    receipt.progress
+                );
+            }
+            #[cfg(test)]
+            if tests::hold(s.phase.get(), receipt) {
+                return;
             }
             let weak = weak.clone();
             Timer::single_shot(Duration::ZERO, move || {
-                if let Some(s) = weak.upgrade()
-                    && s.epoch.get() == epoch
-                {
-                    s.swapped();
+                if let Some(s) = weak.upgrade() {
+                    s.swapped(receipt);
                 }
             });
         })));
@@ -349,14 +386,26 @@ impl State {
             w.request_redraw();
         }
     }
+    // Keep the overlay at the outgoing bounds until that window has drawn
+    // without the original. Otherwise a slow source can leave a second copy.
+    fn suppress_before_motion(self: &Rc<Self>, side: Side) {
+        let Some(adapter) = self.endpoint(side).window.upgrade() else {
+            return self.finish(Some(Error::Missing));
+        };
+        self.phase.set(Phase::Suppressing);
+        self.paint(None);
+        self.arm(adapter.window());
+    }
     fn start_motion(self: &Rc<Self>, layer: &TravelSurface) {
         self.phase.set(Phase::Flying);
-        self.paint(None);
         layer.set_forward((self.goal.get() == Side::Destination) != layer.get_inverted());
         self.watchdog(self.timeout);
         self.arm(layer.window());
     }
-    fn swapped(self: &Rc<Self>) {
+    fn swapped(self: &Rc<Self>, receipt: Receipt) {
+        if !receipt.current(self.epoch.get(), self.phase.get()) {
+            return;
+        }
         let Some(layer) = self.layer.borrow().as_ref().map(ComponentHandle::clone_strong) else {
             return;
         };
@@ -405,7 +454,14 @@ impl State {
                 layer.set_ready(true);
                 self.arm(w);
             }
-            Phase::Preparing => self.start_motion(&layer),
+            Phase::Preparing => {
+                if !receipt.matches(self.stream.get()) {
+                    self.arm(layer.window());
+                    return;
+                }
+                self.suppress_before_motion(Side::Source);
+            }
+            Phase::Suppressing => self.start_motion(&layer),
             Phase::Flying => {
                 let destination = self.goal.get();
                 let target = if (destination == Side::Destination) != layer.get_inverted() {
@@ -413,7 +469,10 @@ impl State {
                 } else {
                     0.
                 };
-                if layer.get_progress() != target || layer.window().has_active_animations() {
+                if receipt.progress != target
+                    || layer.window().has_active_animations()
+                    || !receipt.matches(self.stream.get())
+                {
                     self.arm(layer.window());
                     return;
                 }
@@ -427,7 +486,15 @@ impl State {
                 };
                 self.arm(adapter.window());
             }
-            Phase::Landing => self.finish(None),
+            Phase::Landing => {
+                if receipt.matches(self.stream.get()) {
+                    self.finish(None);
+                } else if let Some(adapter) = self.endpoint(self.goal.get()).window.upgrade() {
+                    self.arm(adapter.window());
+                } else {
+                    self.finish(Some(Error::Missing));
+                }
+            }
             Phase::Done => {}
         }
     }
@@ -598,12 +665,19 @@ impl Transition {
         if !self.active() {
             return;
         }
-        s.goal.set(opposite(s.goal.get()));
-        if matches!(s.phase.get(), Phase::Mounting | Phase::Preparing) {
-            return s.finish(None);
-        }
-        if let Some(layer) = s.layer.borrow().as_ref() {
-            s.start_motion(layer)
+        let previous = s.goal.get();
+        s.goal.set(opposite(previous));
+        match s.phase.get() {
+            Phase::Mounting | Phase::Preparing => s.finish(None),
+            // Keep waiting for the outstanding suppression swap. The next
+            // motion reads the latest goal, including repeated reversals.
+            Phase::Suppressing | Phase::Done => {}
+            Phase::Landing => s.suppress_before_motion(previous),
+            Phase::Flying => {
+                if let Some(layer) = s.layer.borrow().as_ref() {
+                    s.start_motion(layer)
+                }
+            }
         }
     }
     pub fn cancel(&self) {
@@ -625,15 +699,24 @@ impl Transition {
             self.0.finish(Some(Error::ContentChanged));
             return false;
         }
-        if frame.sequence <= sequence
-            || !portable(&frame.image)
-            || self.0.phase.get() == Phase::Landing
-        {
+        if frame.sequence <= sequence || !portable(&frame.image) {
             return false;
         }
         self.0.stream.set(Some((generation, frame.sequence)));
         if let Some(layer) = self.0.layer.borrow().as_ref() {
-            layer.set_pixels(frame.image)
+            layer.set_pixels(frame.image);
+            // Skia captures the lease before drawing. Replace it with the
+            // frame so an in-progress swap cannot acknowledge newer pixels.
+            match self.0.phase.get() {
+                Phase::Preparing | Phase::Flying => self.0.arm(layer.window()),
+                Phase::Landing => {
+                    if let Some(adapter) = self.0.endpoint(self.0.goal.get()).window.upgrade() {
+                        self.0.arm(adapter.window());
+                    }
+                }
+                // These barriers acknowledge a transparent draw, not content.
+                Phase::Mounting | Phase::Suppressing | Phase::Done => {}
+            }
         }
         true
     }

@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
+use super::*;
+
+#[test]
+fn stale_receipts_cannot_move_paint_ownership() {
+    let receipt = Receipt { epoch: 7, stream: Some((12, 5)), progress: 1. };
+    assert!(receipt.current(7, Phase::Landing));
+    assert!(!receipt.current(8, Phase::Landing));
+    assert!(!receipt.current(7, Phase::Done));
+    assert!(receipt.matches(Some((12, 5))));
+    assert!(!receipt.matches(Some((12, 6))));
+    assert!(!receipt.matches(Some((13, 5))));
+    assert!(!receipt.matches(None));
+}
+
+slint::slint! {
+    #[edition = "1.19"]
+    export { Panel } from "../demo.slint";
+}
+
+thread_local! {
+    static GATE: Cell<Option<Phase>> = const { Cell::new(None) };
+    static HELD: Cell<Option<Receipt>> = const { Cell::new(None) };
+}
+
+pub(super) fn hold(phase: Phase, receipt: Receipt) -> bool {
+    if GATE.get() != Some(phase) {
+        return false;
+    }
+    assert!(HELD.replace(Some(receipt)).is_none());
+    true
+}
+
+fn suppressed(endpoint: &Endpoint) -> bool {
+    let item = endpoint.item.upgrade().unwrap();
+    item.downcast::<Layer>().unwrap().as_pin_ref().transition_suppressed()
+}
+
+#[test]
+#[ignore = "requires an interactive Windows desktop and Skia OpenGL"]
+fn delayed_swaps() {
+    let bar = Panel::new().unwrap();
+    let popup = Panel::new().unwrap();
+    popup.set_large(true);
+    let frame = |sequence| {
+        let mut pixels = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(16, 16);
+        pixels.make_mut_bytes().fill(255);
+        pixels.make_mut_bytes()[0] = sequence as u8;
+        Frame { generation: 1, sequence, image: Image::from_rgba8(pixels) }
+    };
+    for (panel, y) in [(&bar, 100), (&popup, 220)] {
+        panel.window().set_position(PhysicalPosition::new(150, y));
+        panel.set_frame(frame(1).image);
+        panel.set_paint(true);
+        panel.show().unwrap();
+    }
+    let outcome = Rc::new(Cell::new(None));
+    let result = outcome.clone();
+    let timer = Timer::default();
+    let mut flight = None::<Transition>;
+    let mut stage = 0;
+    let mut stale = None;
+    let start = std::time::Instant::now();
+    timer.start(TimerMode::Repeated, Duration::from_millis(40), move || {
+        assert!(start.elapsed() < Duration::from_secs(6), "stuck at {stage}");
+        if flight.is_none() {
+            if ![&bar, &popup]
+                .iter()
+                .all(|p| WindowInner::from_pub(p.window()).transition_capable.get())
+            {
+                return;
+            }
+            GATE.set(Some(Phase::Preparing));
+            let done = result.clone();
+            flight = Some(
+                Transition::begin(
+                    bar.window(),
+                    popup.window(),
+                    Options::new("art"),
+                    Some(frame(1)),
+                    move |o| assert!(done.replace(Some(o)).is_none()),
+                )
+                .unwrap(),
+            );
+            return;
+        }
+        let Some(receipt) = HELD.take() else { return };
+        let t = flight.as_ref().unwrap();
+        let s = &t.0;
+        match stage {
+            0 => {
+                assert!(!suppressed(&s.from) && suppressed(&s.to));
+                for panel in [&bar, &popup] {
+                    panel.set_frame(frame(2).image);
+                }
+                assert!(t.update(frame(2)));
+                assert!(!t.update(frame(1)));
+                s.swapped(receipt);
+                assert_eq!(s.phase.get(), Phase::Preparing);
+                assert!(!suppressed(&s.from));
+            }
+            1 => {
+                assert_eq!(receipt.stream, Some((1, 2)));
+                GATE.set(Some(Phase::Suppressing));
+                s.swapped(receipt);
+                assert!(suppressed(&s.from) && suppressed(&s.to));
+            }
+            2 => {
+                assert_eq!(s.phase.get(), Phase::Suppressing);
+                assert_eq!(receipt.progress, 0.);
+                GATE.set(Some(Phase::Landing));
+                s.swapped(receipt);
+            }
+            3 => {
+                assert!(suppressed(&s.from) && !suppressed(&s.to));
+                for panel in [&bar, &popup] {
+                    panel.set_frame(frame(3).image);
+                }
+                assert!(t.update(frame(3)));
+                s.swapped(receipt);
+                assert_eq!(s.phase.get(), Phase::Landing);
+                assert!(result.get().is_none());
+            }
+            4 => {
+                assert_eq!(receipt.stream, Some((1, 3)));
+                stale = Some(receipt);
+                t.reverse();
+                s.swapped(receipt);
+                assert_eq!(s.phase.get(), Phase::Suppressing);
+                assert!(result.get().is_none());
+            }
+            5 => {
+                assert!(!suppressed(&s.from) && suppressed(&s.to));
+                s.swapped(stale.take().unwrap());
+                assert!(t.active());
+                s.swapped(receipt);
+                t.cancel();
+                assert!(!suppressed(&s.from) && !suppressed(&s.to));
+                for panel in [&bar, &popup] {
+                    assert!(
+                        WindowInner::from_pub(panel.window()).transition_lease.borrow().is_none()
+                    );
+                }
+                GATE.set(None);
+                Transition::release_idle();
+                slint::quit_event_loop().unwrap();
+            }
+            _ => unreachable!(),
+        }
+        stage += 1;
+    });
+    slint::run_event_loop_until_quit().unwrap();
+    assert_eq!(outcome.get(), Some(Outcome { side: Side::Source, error: None }));
+}
