@@ -2,6 +2,14 @@
 use super::*;
 
 #[test]
+fn validate_mask_inputs() {
+    assert!(CoverMask::opaque().valid());
+    assert!(!CoverMask { focus_x: f32::NAN, ..CoverMask::opaque() }.valid());
+    assert!(!CoverMask { opacity: -0.1, ..CoverMask::opaque() }.valid());
+    assert!(!CoverMask { fade_bottom: 1.1, ..CoverMask::opaque() }.valid());
+}
+
+#[test]
 fn stale_receipts_cannot_move_paint_ownership() {
     let receipt = Receipt { epoch: 7, stream: Some((12, 5)), progress: 1. };
     assert!(receipt.current(7, Phase::Landing));
@@ -42,6 +50,7 @@ fn delayed_swaps() {
     let bar = Panel::new().unwrap();
     let popup = Panel::new().unwrap();
     popup.set_large(true);
+    popup.set_masked(true);
     let frame = |sequence| {
         let mut pixels = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(16, 16);
         pixels.make_mut_bytes().fill(255);
@@ -162,10 +171,23 @@ fn delayed_swaps() {
                 GATE.set(Some(Phase::Flying));
                 let done = result.clone();
                 let signal = ready.clone();
+                let mut opts = Options::new("art");
+                opts.companion = Some(("shell", Side::Destination));
+                opts.foreground = Some(("controls", Side::Destination));
+                opts.masks = Some((
+                    CoverMask::opaque(),
+                    CoverMask {
+                        fade_top: 0.15,
+                        fade_bottom: 0.45,
+                        opacity: 0.9,
+                        shade: 0.65,
+                        ..CoverMask::opaque()
+                    },
+                ));
                 let driven = Transition::begin_driven(
                     bar.window(),
                     popup.window(),
-                    Options::new("art"),
+                    opts,
                     Some(frame(3)),
                     move || assert!(!signal.replace(true)),
                     move |o| assert!(done.replace(Some(o)).is_none()),
@@ -179,6 +201,8 @@ fn delayed_swaps() {
             }
             6 => {
                 assert!(ready.get());
+                assert_eq!(s.layers.iter().flatten().count(), 2);
+                assert!(s.layers.iter().flatten().all(|(e, _)| suppressed(e)));
                 assert_eq!(receipt.progress, 0.25);
                 held_epoch = receipt.epoch;
                 s.swapped(receipt);
@@ -211,6 +235,14 @@ fn delayed_swaps() {
             11 => {
                 assert_eq!(receipt.progress, 0.);
                 s.swapped(receipt);
+                assert!(s.layers.iter().flatten().all(|(e, _)| !suppressed(e)));
+                PARKED.with(|slot| {
+                    let slot = slot.borrow();
+                    let (layer, _) = slot.as_ref().unwrap();
+                    assert!(!layer.get_masked() && !layer.get_with_foreground());
+                    assert_eq!(layer.get_foreground(), Image::default());
+                    assert_eq!(layer.get_companion(), Image::default());
+                });
                 assert!(!t.drive(0.5));
                 GATE.set(None);
                 Transition::release_idle();

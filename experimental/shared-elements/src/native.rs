@@ -214,6 +214,9 @@ fn park(layer: TravelSurface) {
     layer.set_pixels(Image::default());
     layer.set_companion(Image::default());
     layer.set_with_shell(false);
+    layer.set_foreground(Image::default());
+    layer.set_with_foreground(false);
+    layer.set_masked(false);
     layer.window().request_redraw();
     let timer = Timer::default();
     timer.start(TimerMode::SingleShot, Duration::from_secs(3), evict);
@@ -258,7 +261,7 @@ type Completion = Box<dyn FnOnce(Outcome)>;
 struct State {
     from: Endpoint,
     to: Endpoint,
-    shell: Option<(Endpoint, Side)>,
+    layers: [Option<(Endpoint, Side)>; 2],
     layer: RefCell<Option<TravelSurface>>,
     foreground: HWND,
     route: Route,
@@ -287,16 +290,16 @@ impl State {
         }
         self.from.check(rematch)?;
         self.to.check(rematch)?;
-        if let Some((shell, _)) = &self.shell {
-            shell.check(rematch)?
+        for (item, _) in self.layers.iter().flatten() {
+            item.check(rematch)?
         }
         Ok(())
     }
     fn paint(&self, owner: Option<Side>) {
         self.from.suppress(owner != Some(Side::Source));
         self.to.suppress(owner != Some(Side::Destination));
-        if let Some((shell, side)) = &self.shell {
-            shell.suppress(owner != Some(*side))
+        for (item, side) in self.layers.iter().flatten() {
+            item.suppress(owner != Some(*side))
         }
     }
     fn finish(&self, error: Option<Error>) {
@@ -311,8 +314,8 @@ impl State {
         self.epoch.set(self.epoch.get() + 1);
         self.from.release();
         self.to.release();
-        if let Some((shell, _)) = &self.shell {
-            shell.suppress(false)
+        for (item, _) in self.layers.iter().flatten() {
+            item.suppress(false)
         }
         if let Some(layer) = self.layer.take() {
             WindowInner::from_pub(layer.window()).transition_lease.take();
@@ -616,7 +619,13 @@ impl Transition {
         if monitors[0].0.is_null() || monitors[0] != monitors[1] || a.scale != b.scale {
             return Err(Error::Geometry);
         }
-        let shell = if let Some((id, side)) = options.companion {
+        if options.masks.as_ref().is_some_and(|(a, b)| !a.valid() || !b.valid()) {
+            return Err(Error::Geometry);
+        }
+        if options.foreground.is_some() && options.foreground == options.companion {
+            return Err(Error::Duplicate);
+        }
+        let resolve = |(id, side): (&str, Side)| {
             if id == options.id {
                 return Err(Error::Duplicate);
             }
@@ -626,13 +635,19 @@ impl Transition {
             if g.left + g.top + g.right + g.bottom > 0.01 {
                 return Err(Error::Geometry);
             }
-            Some((endpoint, side))
-        } else {
-            None
+            Ok((endpoint, side))
         };
+        let layers = [
+            options.companion.map(resolve).transpose()?,
+            options.foreground.map(resolve).transpose()?,
+        ];
         let scale = a.scale;
-        let route =
-            Route::fit(&a.geometry, &b.geometry, shell.as_ref().map(|s| &s.0.geometry), scale)?;
+        let route = Route::fit(
+            &a.geometry,
+            &b.geometry,
+            layers.iter().flatten().map(|(endpoint, _)| &endpoint.geometry),
+            scale,
+        )?;
         let stream = frame.as_ref().map(|f| (f.generation, f.sequence));
         let pixels = match frame {
             Some(f) if portable(&f.image) => f.image,
@@ -646,12 +661,12 @@ impl Transition {
                 snapshot(from, &item, zoom)?
             }
         };
-        let companion = if let Some((s, side)) = &shell {
+        let capture = |(s, side): &(Endpoint, Side)| {
             let w = if *side == Side::Source { from } else { to };
-            Some(snapshot(w, &s.item.upgrade().ok_or(Error::Missing)?, 1.)?)
-        } else {
-            None
+            snapshot(w, &s.item.upgrade().ok_or(Error::Missing)?, 1.)
         };
+        let companion = layers[0].as_ref().map(capture).transpose()?;
+        let foreground = layers[1].as_ref().map(capture).transpose()?;
         let layer = acquire()?;
         // A pooled surface may still hold the other mode's last sample.
         layer.set_driven(driven);
@@ -664,7 +679,18 @@ impl Transition {
         layer.set_end(route.local(b.geometry.clone(), scale));
         layer.set_pixels(pixels);
         layer.set_timing(options.duration.as_millis().max(1) as i64);
-        if let (Some((s, side)), Some(image)) = (&shell, companion) {
+        if let Some((start, end)) = options.masks {
+            layer.set_mask_start(start);
+            layer.set_mask_end(end);
+            layer.set_masked(true);
+        }
+        if let (Some((s, side)), Some(image)) = (&layers[1], foreground) {
+            layer.set_front(route.local(s.geometry.clone(), scale));
+            layer.set_foreground(image);
+            layer.set_foreground_at_source(*side == Side::Source);
+            layer.set_with_foreground(true);
+        }
+        if let (Some((s, side)), Some(image)) = (&layers[0], companion) {
             layer.set_shell(route.local(s.geometry.clone(), scale));
             layer.set_companion(image);
             layer.set_closing(*side == Side::Source);
@@ -680,7 +706,7 @@ impl Transition {
         let s = Rc::new(State {
             from: a,
             to: b,
-            shell,
+            layers,
             layer: RefCell::new(Some(layer.clone_strong())),
             foreground,
             route,

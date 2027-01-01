@@ -190,3 +190,35 @@ Roles 0, 1 and 2 are the bar, popup and overlay. The test runs inside the
 demo and never resets the display adapter. It covers recoverable context
 loss while the native surface remains usable. It does not exercise device
 removal or a failed attempt to bind a replacement.
+
+## Masked artwork and foreground controls
+
+Start with `Options::new("cover")`. Omitting both new fields keeps the normal
+image path. For an immersive popup, use a full, uncropped image as the frame
+and match the endpoint styling to the masks.
+
+```rust
+let thumbnail = CoverMask::opaque();
+let hero = CoverMask { fade_bottom: 0.38, shade: 0.52, ..CoverMask::opaque() };
+options.masks = Some((thumbnail, hero));
+options.foreground = Some(("controls", Side::Destination));
+```
+
+All mask fields are finite fractions in 0..=1. Focus X/Y selects which
+part of the aspect-fill overflow to crop. Top and bottom fades are fractions
+of the full height. Shade darkens the top and falls off over the upper 45%.
+Opacity multiplies premultiplied color and alpha. The masked path clamps
+spring overshoot and interpolates crop, shape and mask before clipping.
+For a new return flight swap the masks and use the source side for controls.
+Keep the original order when reversing an existing flight.
+
+Use distinct, already rendered sibling markers for the optional companion
+below the artwork and the transparent foreground above. Both are still
+snapshots. Controls remain at their measured size and fade in from 45% to
+85% of expansion. Keep fixed-edge gradients out of the controls snapshot.
+Use the moving cover shade instead to avoid a seam across the image. Both layers count toward the fixed
+4096-pixel per-axis and 4 Mi-pixel route limits. The Skia renderer caches
+the primary embedded image per shader item across uniform-only redraws.
+
+Run the Windows Skia OpenGL demo with
+`cargo run --locked --features gl-probe --bin demo -- --script --mask --video <clip.mp4>`.

@@ -97,8 +97,9 @@ impl SkiaItemRenderer<'_> {
     pub(super) fn draw_program(
         &mut self,
         item: Pin<&i_slint_core::items::Shader>,
+        rc: &ItemRc,
         size: LogicalSize,
-        subtree: Option<&ItemRc>,
+        subtree: bool,
     ) -> bool {
         let scale = self.scale_factor.get();
         let (w, h) = (size.width * scale, size.height * scale);
@@ -110,16 +111,16 @@ impl SkiaItemRenderer<'_> {
         {
             return false;
         }
-        let program = self.shader_programs.get(item.source(), subtree.is_some());
+        let program = self.shader_programs.get(item.source(), subtree);
         let Some(effect) = &program.effect else { return false };
         // Read uniforms outside the child tracker. A phase change only recomposites.
-        let content = if let Some(rc) = subtree {
+        let content = if subtree {
             let Some(layer) = self.capture_children(rc) else { return false };
             Some(layer)
         } else {
             None
         };
-        let Some(shader) = self.bind_shader(item, effect, [w, h], content.as_ref()) else {
+        let Some(shader) = self.bind_shader(item, rc, effect, [w, h], content.as_ref()) else {
             if !program.warned.replace(true) {
                 eprintln!(
                     "Shader {}: missing image or invalid input",
@@ -154,6 +155,7 @@ impl SkiaItemRenderer<'_> {
     fn bind_shader(
         &self,
         item: Pin<&i_slint_core::items::Shader>,
+        rc: &ItemRc,
         effect: &RuntimeEffect,
         size: [f32; 2],
         content: Option<&(PhysicalPoint, skia_safe::Image)>,
@@ -175,15 +177,26 @@ impl SkiaItemRenderer<'_> {
                 "image1" => (1, item.image1()),
                 _ => return None,
             };
-            let img = crate::cached_image::as_skia_image(
-                image.clone(),
-                &|| LogicalSize::from_untyped(image.size().cast()),
-                ImageFit::Fill,
-                self.scale_factor,
-                1.,
-                self.canvas,
-                self.surface,
-            )?;
+            let resolve = |image: i_slint_core::graphics::Image| {
+                crate::cached_image::as_skia_image(
+                    image.clone(),
+                    &|| LogicalSize::from_untyped(image.size().cast()),
+                    ImageFit::Fill,
+                    self.scale_factor,
+                    1.,
+                    self.canvas,
+                    self.surface,
+                )
+            };
+            // Each item has one image slot. Track only the primary CPU image
+            // so changes to uniforms don't upload it again on every draw.
+            use i_slint_core::graphics::ImageInner;
+            let inner: &ImageInner = (&image).into();
+            let img = if slot == 0 && matches!(inner, ImageInner::EmbeddedImage { .. }) {
+                self.image_cache.get_or_update_cache_entry(rc, || resolve(item.image0()))
+            } else {
+                resolve(image)
+            }?;
             images[slot] = [img.width() as f32, img.height() as f32];
             children.push(
                 img.to_shader(

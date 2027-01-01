@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
 use slint::{ComponentHandle, Image, PhysicalPosition, SharedPixelBuffer, Timer, TimerMode};
-use slint_shared_elements::{Frame, Options, Side, Transition};
+use slint_shared_elements::{CoverMask, Frame, Options, Side, Transition};
 use std::{
     cell::{Cell, RefCell},
     io::Read,
@@ -114,6 +114,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("Use --features gl-probe on Windows".into());
     }
     popup.set_large(true);
+    let masked = flag("--mask") && !calendar;
+    popup.set_masked(masked);
     bar.set_paint(true);
     bar.set_cropped(flag("--crop"));
     for (ui, x, y) in [(&bar, 320, 160), (&popup, 365, 328)] {
@@ -161,6 +163,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut opts = Options::new("art");
             opts.companion =
                 Some(("shell", if opening { Side::Destination } else { Side::Source }));
+            if masked {
+                let small = CoverMask::opaque();
+                let large = CoverMask {
+                    focus_x: 0.65,
+                    fade_bottom: 0.45,
+                    shade: 0.65,
+                    ..CoverMask::opaque()
+                };
+                opts.masks = Some(if opening { (small, large) } else { (large, small) });
+                opts.foreground =
+                    Some(("controls", if opening { Side::Destination } else { Side::Source }));
+            }
             let pair = (a.as_weak(), b.as_weak());
             let count = count.clone();
             let fails = errors.clone();

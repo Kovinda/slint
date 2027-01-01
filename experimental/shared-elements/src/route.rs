@@ -12,7 +12,12 @@ pub struct Route {
 impl Route {
     // Inputs use physical screen coordinates. Allocate once with room for
     // a quarter of the travel distance as spring overshoot and for the lift.
-    pub fn fit(a: &Bounds, b: &Bounds, shell: Option<&Bounds>, scale: f32) -> Result<Self, Error> {
+    pub fn fit<'a>(
+        a: &'a Bounds,
+        b: &'a Bounds,
+        layers: impl IntoIterator<Item = &'a Bounds>,
+        scale: f32,
+    ) -> Result<Self, Error> {
         let mut left = f32::INFINITY;
         let mut top = left;
         let mut right = f32::NEG_INFINITY;
@@ -20,7 +25,7 @@ impl Route {
         if !scale.is_finite() || scale <= 0. {
             return Err(Error::Geometry);
         }
-        for r in [Some(a), Some(b), shell].into_iter().flatten() {
+        for r in [a, b].into_iter().chain(layers) {
             if ![r.x, r.y, r.w, r.h, r.radius, r.left, r.top, r.right, r.bottom]
                 .into_iter()
                 .all(f32::is_finite)
@@ -106,5 +111,23 @@ mod tests {
         let local = route.local(a, 2.);
         assert_eq!((local.left, local.top, local.right, local.bottom), (3., 6., 2., 4.));
         assert!(route.x < -240);
+    }
+
+    #[test]
+    fn companion_and_foreground_share_the_physical_route() {
+        let a = rect(-40.);
+        let b = rect(240.);
+        let back = rect(-440.);
+        let front = Bounds { left: 2.5, radius: 12.5, ..rect(540.) };
+        for scale in [1., 1.25, 1.5, 2.] {
+            let route = Route::fit(&a, &b, [&back, &front], scale).unwrap();
+            assert!(route.x as f32 <= back.x);
+            assert!((route.x as f32 + route.w as f32) >= front.x + front.w);
+            let local = route.local(front.clone(), scale);
+            assert!((local.x * scale + route.x as f32 - front.x).abs() < 0.001);
+            assert!((local.radius * scale - front.radius).abs() < 0.001);
+            assert!((local.left * scale - front.left).abs() < 0.001);
+        }
+        assert_eq!(Route::fit(&a, &b, [&back, &rect(8192.)], 1.), Err(Error::Geometry));
     }
 }

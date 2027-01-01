@@ -5,6 +5,11 @@ export struct Bounds {
     left: float, top: float, right: float, bottom: float,
 }
 
+export struct CoverMask {
+    focus-x: float, focus-y: float, opacity: float,
+    fade-top: float, fade-bottom: float, shade: float,
+}
+
 export component TravelSurface inherits Window {
     no-frame: true;
     background: transparent;
@@ -16,6 +21,13 @@ export component TravelSurface inherits Window {
     in property <image> companion;
     in property <bool> with-shell;
     in property <bool> closing;
+    in property <bool> masked;
+    in property <CoverMask> mask-start;
+    in property <CoverMask> mask-end;
+    in property <bool> with-foreground;
+    in property <bool> foreground-at-source;
+    in property <Bounds> front;
+    in property <image> foreground;
     in-out property <bool> inverted;
     in property <bool> forward;
     in property <bool> ready;
@@ -25,13 +37,15 @@ export component TravelSurface inherits Window {
     private property <float> spring-phase: forward ? 1 : 0;
     animate spring-phase { duration: root.timing; easing: spring(0.25); }
     out property <float> progress: driven ? host-phase : spring-phase;
-    private property <float> p: inverted ? 1 - progress : progress;
-    private property <float> t: clamp(p, 0, 1);
+    private property <float> t: clamp(inverted ? 1 - progress : progress, 0, 1);
+    private property <float> p: masked ? t : inverted ? 1 - progress : progress;
     private property <float> fade: closing ? 1 - t : t;
     private property <length> w: max(1px, (start.w + (end.w - start.w) * p) * 1px);
     private property <length> h: max(1px, (start.h + (end.h - start.h) * p) * 1px);
     private property <length> l: (start.left + (end.left - start.left) * t) * 1px;
     private property <length> u: (start.top + (end.top - start.top) * t) * 1px;
+    private property <length> art-top: (start.y + (end.y - start.y) * p) * 1px + u
+        - 48px * t * (1 - t);
     if ready && with-shell && fade > 0 : Image {
         source: root.companion;
         image-fit: fill;
@@ -43,8 +57,7 @@ export component TravelSurface inherits Window {
     }
     if ready : Rectangle {
         x: (root.start.x + (root.end.x - root.start.x) * root.p) * 1px + root.l;
-        y: (root.start.y + (root.end.y - root.start.y) * root.p) * 1px + root.u
-            - 48px * root.t * (1 - root.t);
+        y: root.art-top;
         width: max(0px, root.w - root.l - (root.start.right + (root.end.right - root.start.right) * root.t) * 1px);
         height: max(0px, root.h - root.u - (root.start.bottom + (root.end.bottom - root.start.bottom) * root.t) * 1px);
         clip: true;
@@ -53,7 +66,27 @@ export component TravelSurface inherits Window {
             width: root.w; height: root.h;
             clip: true;
             border-radius: clamp((root.start.radius + (root.end.radius - root.start.radius) * root.t) * 1px, 0px, min(self.width, self.height) / 2);
-            Image { width: 100%; height: 100%; source: root.pixels; image-fit: cover; }
+            if !root.masked : Image { width: 100%; height: 100%; source: root.pixels; image-fit: cover; }
+            if root.masked : Shader {
+                width: 100%; height: 100%;
+                source: "cover-mask.sksl";
+                image0: root.pixels;
+                value0: root.mask-start.focus-x + (root.mask-end.focus-x - root.mask-start.focus-x) * root.t;
+                value1: root.mask-start.focus-y + (root.mask-end.focus-y - root.mask-start.focus-y) * root.t;
+                value2: root.mask-start.fade-top + (root.mask-end.fade-top - root.mask-start.fade-top) * root.t;
+                value3: root.mask-start.fade-bottom + (root.mask-end.fade-bottom - root.mask-start.fade-bottom) * root.t;
+                intensity: root.mask-start.shade + (root.mask-end.shade - root.mask-start.shade) * root.t;
+                progress: root.mask-start.opacity + (root.mask-end.opacity - root.mask-start.opacity) * root.t;
+            }
         }
+    }
+    // Keep glyphs at their native scale. Only the artwork changes size.
+    if ready && with-foreground : Image {
+        x: root.front.x * 1px; y: root.front.y * 1px;
+        width: root.front.w * 1px; height: root.front.h * 1px;
+        private property <float> weight: root.foreground-at-source ? 1 - root.t : root.t;
+        private property <float> reveal: clamp((self.weight - 0.45) / 0.4, 0, 1);
+        opacity: self.reveal * self.reveal * (3 - 2 * self.reveal);
+        source: root.foreground; image-fit: fill;
     }
 }

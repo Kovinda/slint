@@ -6,7 +6,20 @@ use std::time::Duration;
 
 slint::slint! {
     #[edition = "1.19"]
-    export { TravelSurface, Bounds } from "overlay.slint";
+    export { TravelSurface, Bounds, CoverMask } from "overlay.slint";
+}
+
+impl CoverMask {
+    /// Centered aspect fill with no shading or fading.
+    pub fn opaque() -> Self {
+        Self { focus_x: 0.5, focus_y: 0.5, opacity: 1., ..Default::default() }
+    }
+
+    fn valid(&self) -> bool {
+        [self.focus_x, self.focus_y, self.opacity, self.fade_top, self.fade_bottom, self.shade]
+            .into_iter()
+            .all(|v| (0.0..=1.0).contains(&v))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,11 +61,22 @@ pub struct Options<'a> {
     pub reduced_motion: bool,
     /// A separate snapshot below the moving visual, anchored to the named side.
     pub companion: Option<(&'a str, Side)>,
+    /// A separate transparent controls snapshot above the moving visual.
+    pub foreground: Option<(&'a str, Side)>,
+    /// Source and destination appearance, in that order even on reversal.
+    pub masks: Option<(CoverMask, CoverMask)>,
 }
 
 impl<'a> Options<'a> {
     pub fn new(id: &'a str) -> Self {
-        Self { id, duration: Duration::from_millis(420), reduced_motion: false, companion: None }
+        Self {
+            id,
+            duration: Duration::from_millis(420),
+            reduced_motion: false,
+            companion: None,
+            foreground: None,
+            masks: None,
+        }
     }
 }
 

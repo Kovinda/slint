@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
+uniform shader image0;
+uniform float2 image0Size;
+uniform float2 size;
+uniform float value0;
+uniform float value1;
+uniform float value2;
+uniform float value3;
+uniform float progress;
+uniform float intensity;
+
+half4 main(float2 p) {
+    // Aspect-fill the unclipped rectangle. Clipping must never zoom the video.
+    float fit = min(image0Size.x / size.x, image0Size.y / size.y);
+    float2 q = p * fit + (image0Size - size * fit) * float2(value0, value1);
+    // Avoid filtering against transparent texels outside the source.
+    half4 pixel = image0.eval(clamp(q, float2(0.5), image0Size - 0.5));
+    float y = p.y / size.y;
+    float top = value2 > 0.0 ? smoothstep(0.0, value2, y) : 1.0;
+    float bottom = value3 > 0.0 ? smoothstep(0.0, value3, 1.0 - y) : 1.0;
+    pixel.rgb *= 1.0 - intensity * (1.0 - smoothstep(0.0, 0.45, y));
+    return pixel * (progress * top * bottom);
+}

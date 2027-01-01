@@ -676,7 +676,7 @@ impl ItemRenderer for SkiaItemRenderer<'_> {
         rc: &ItemRc,
         size: LogicalSize,
     ) -> RenderingResult {
-        if !item.wraps_backdrop_blur() && self.draw_program(item, size, Some(rc)) {
+        if !item.wraps_backdrop_blur() && self.draw_program(item, rc, size, true) {
             RenderingResult::ContinueRenderingWithoutChildren
         } else {
             self.layer_cache.release(rc);
@@ -691,7 +691,7 @@ impl ItemRenderer for SkiaItemRenderer<'_> {
         size: LogicalSize,
         cache: &CachedRenderingData,
     ) {
-        if !self.draw_program(item, size, None) {
+        if !self.draw_program(item, rc, size, false) {
             self.draw_rectangle(item, rc, size, cache);
         }
     }
