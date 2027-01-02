@@ -389,7 +389,12 @@ impl State {
                 }
             });
         })));
-        if self.phase.get() != Phase::Flying || !w.has_active_animations() {
+        // Active animations can belong to a different window. Host-driven
+        // samples must explicitly wake the overlay, including the final pose.
+        if self.host_phase.is_some()
+            || self.phase.get() != Phase::Flying
+            || !w.has_active_animations()
+        {
             w.request_redraw();
         }
     }
@@ -726,7 +731,7 @@ impl Transition {
             WindowInner::from_pub(w).transition_lease.replace(Some(Rc::new(|| {})));
         }
         s.paint(Some(Side::Source));
-        s.watchdog(Duration::from_millis(500));
+        s.watchdog(Duration::from_millis(1000));
         s.arm(window);
         Ok(Self(s))
     }
