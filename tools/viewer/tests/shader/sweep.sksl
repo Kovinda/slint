@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
+// Bounded one-shot ShaderEffect. Caller owns the clock and content capture.
+uniform shader content;
+uniform float2 contentOrigin;
+uniform float2 size;
+uniform float scale;
+uniform float progress;
+uniform float intensity;
+uniform float value0; // origin x
+uniform float value1; // origin y
+uniform float value2; // softness in logical pixels
+uniform float value3; // signed direction, zero for radial
+layout(color) uniform float4 color0;
+layout(color) uniform float4 color1;
+half4 main(float2 xy) {
+    float2 p=xy-contentOrigin;
+    half4 base=content.eval(p);
+    if(progress<=0. || progress>=1. || intensity<=0.) return base;
+    float2 d=xy-size*float2(value0,value1);
+    float span=length(size);
+    float width=max(1.,value2*scale);
+    float2 dir=d/max(1.,length(d));
+    float dist=length(d);
+    if(abs(value3)>.001){
+        dir=float2(sign(value3),0.);
+        dist=d.x*dir.x+.42*d.y*d.y/span;
+    }
+    float travel=smoothstep(.09,1.,progress);
+    float q=(dist-travel*(span+width*2.))/width;
+    float peak=exp(-q*q*1.7);
+    float wake=smoothstep(-3.,-.6,q)*(1.-smoothstep(-.6,0.,q));
+    float power=clamp(intensity,0.,1.)*smoothstep(0.,.09,progress)*(1.-smoothstep(.8,1.,progress));
+    float gather=(1.-smoothstep(.09,.25,progress))*exp(-dist*dist/(span*span));
+    float2 sampleAt=p+dir*scale*power*(gather*4.+peak*8.*q-wake*1.8);
+    half4 center=content.eval(sampleAt);
+    float2 delta=dir*(2.*scale*peak*power);
+    half4 l=content.eval(sampleAt-delta), r=content.eval(sampleAt+delta);
+    half3 split=half3(l.r,.5*(l.g+r.g),r.b);
+    half3 rgb=mix(center.rgb,split,.52*peak);
+    float u=smoothstep(-1.,1.,q);
+    half3 tint=mix(mix(color0.rgb*.58,color0.rgb,smoothstep(0.,.42,u)),
+                   mix(color1.rgb,half3(1.),smoothstep(.68,1.,u)),smoothstep(.38,.7,u));
+    rgb=mix(rgb,tint*center.a,(peak*.34+wake*.16)*power);
+    return half4(clamp(rgb,half3(0.),half3(center.a)),center.a);
+}

@@ -1,0 +1,17 @@
+export component SweepFixture inherits Window {
+    width: 360px; height: 180px;
+    in property <float> phase;
+    ShaderEffect {
+        width: 100%; height: 100%;
+        source: "sweep.sksl";
+        color0: #454be9; color1: #60dbe8;
+        value0: 0.12; value1: 0.48; value2: 36; value3: 1;
+        progress: root.phase; intensity: 1;
+        Rectangle {
+            width: 100%; height: 100%;
+            background: @linear-gradient(135deg, #182b52, #452761);
+            Text { text: "Afterglow"; color: white; font-size: 32px;
+                horizontal-alignment: center; vertical-alignment: center; }
+        }
+    }
+}
